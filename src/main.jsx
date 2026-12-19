@@ -212,7 +212,7 @@ function App() {
         <label>CC</label><textarea rows="2" value={mailDraft.cc} onChange={e => setMailDraft(v => ({ ...v, cc: e.target.value }))} placeholder="Enter CC email IDs separated by commas" />
         <label>Email Subject</label><input value={mailDraft.subject} onChange={e => setMailDraft(v => ({ ...v, subject: e.target.value }))} />
         <label>Email Body</label><textarea rows="7" value={mailDraft.body} onChange={e => setMailDraft(v => ({ ...v, body: e.target.value }))} />
-        <p className="template-hint">Use <code>{{"{{DATE}}"}}</code> to insert the report date when mail integration is connected.</p>
+        <p className="template-hint">Use the DATE placeholder to insert the report date when mail integration is connected.</p>
         <div className="settings-actions"><button className="outline-btn" onClick={() => setPage(report.id)}>Cancel</button><button className="primary-btn" onClick={saveMailSettings}><Save size={16} />Save Settings</button></div>
       </div></section>
     </>;
