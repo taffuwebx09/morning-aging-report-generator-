@@ -3,26 +3,38 @@ import { createRoot } from "react-dom/client";
 import {
   UploadCloud, FileSpreadsheet, Download, CheckCircle2, AlertTriangle,
   LoaderCircle, ShieldCheck, RefreshCw, LockKeyhole, Wifi, HardDrive,
-  Zap, Brush, Repeat2, BarChart3, Headphones
+  Zap, Brush, Repeat2, BarChart3, Headphones, LayoutDashboard, Sun,
+  Users, Mail, Settings, Eye, Send, ChevronRight, Bell, Clock3, Save,
+  Menu, X, FileText
 } from "lucide-react";
 import "./style.css";
 
 const API = "http://127.0.0.1:47831";
 const TOKEN_KEY = "morning-aging-processor-token";
 const AGING = ["0 days", "1 days", "2 days", "3 days", "4 days", "5 days", ">5 days"];
+const REPORTS = [
+  { id: "morning", title: "Morning Aging Report", short: "Morning Aging", description: "Complete aging analysis (All remarks)", icon: Sun, color: "amber", file: "Morning_Aging_Report.xlsx" },
+  { id: "cs", title: "CS Aging Report", short: "CS Aging", description: "Client-wise shipment count (CS)", icon: Users, color: "purple", file: "CS_Aging_Report.xlsx" },
+  { id: "security", title: "Security Aging Report", short: "Security Aging", description: "SR-wise aging analysis (Security)", icon: ShieldCheck, color: "gold", file: "Security_Aging_Report.xlsx" }
+];
+const DEFAULT_MAIL = {
+  morning: { to: [], cc: [], subject: "Morning Aging Report :: Surat_Brpc (Gujarat) :: {{DATE}}", body: "Dear Team,\n\nPlease find attached the Morning Aging Report for Surat_Brpc (Gujarat) as on {{DATE}}.\n\nRegards,\nPST Operations" },
+  cs: { to: [], cc: [], subject: "CS Aging Report :: Surat_Brpc (Gujarat) :: {{DATE}}", body: "Dear Team,\n\nPlease find attached the CS Aging Report for Surat_Brpc (Gujarat) as on {{DATE}}.\n\nRegards,\nPST Operations" },
+  security: { to: [], cc: [], subject: "Security Aging Report :: Surat_Brpc (Gujarat) :: {{DATE}}", body: "Dear Team,\n\nPlease find attached the Security Aging Report for Surat_Brpc (Gujarat) as on {{DATE}}.\n\nRegards,\nPST Operations" }
+};
 
-// Local companion service runs only on this PC. Trigger the browser's loopback
-// permission from a user-click action (Connect / Process), never on page load.
 function localFetch(url, options = {}) {
-  const request = new Request(url, { ...options, targetAddressSpace: "loopback", mode: "cors" });
-  return fetch(request);
+  return fetch(new Request(url, { ...options, targetAddressSpace: "loopback", mode: "cors" }));
 }
-
 function prettySize(bytes = 0) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 ** 3) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+}
+function readMailSettings() {
+  try { return { ...DEFAULT_MAIL, ...JSON.parse(localStorage.getItem("aging-report-mail-settings") || "{}") }; }
+  catch { return DEFAULT_MAIL; }
 }
 
 function App() {
@@ -39,254 +51,180 @@ function App() {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [job, setJob] = useState(null);
   const [error, setError] = useState("");
+  const [page, setPage] = useState("dashboard");
+  const [mailSettings, setMailSettings] = useState(readMailSettings);
+  const [mailDraft, setMailDraft] = useState({ report: "morning", to: "", cc: "", subject: "", body: "" });
+  const [notice, setNotice] = useState("");
+  const [mobileNav, setMobileNav] = useState(false);
 
   useEffect(() => () => { if (poll.current) clearTimeout(poll.current); }, []);
+  useEffect(() => { localStorage.setItem("aging-report-mail-settings", JSON.stringify(mailSettings)); }, [mailSettings]);
 
   async function connect() {
     const key = token.trim();
-    if (!key) {
-      setError("Processor terminal se local key copy karke yahan paste karo.");
-      return;
-    }
-    setConnecting(true);
-    setError("");
-    setConnected(false);
+    if (!key) { setError("Processor terminal se local key copy karke yahan paste karo."); return; }
+    setConnecting(true); setError(""); setConnected(false);
     try {
       const health = await localFetch(`${API}/api/health`, { cache: "no-store" });
       if (!health.ok) throw new Error("Local processor se response nahi mila.");
-      const response = await localFetch(`${API}/api/verify`, {
-        headers: { "X-Processor-Token": key },
-        cache: "no-store"
-      });
+      const response = await localFetch(`${API}/api/verify`, { headers: { "X-Processor-Token": key }, cache: "no-store" });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || "Local processor key incorrect hai.");
-      localStorage.setItem(TOKEN_KEY, key);
-      setToken(key);
-      setConnected(true);
+      localStorage.setItem(TOKEN_KEY, key); setToken(key); setConnected(true);
     } catch (e) {
-      setConnected(false);
       const message = e?.message || "";
-      setError(message.includes("Failed to fetch")
-        ? "Processor connect nahi hua. `npm run processor` terminal mein running rakho. Browser Local Network / Loopback permission maange toh Allow karo."
-        : message);
-    } finally {
-      setConnecting(false);
-    }
+      setError(message.includes("Failed to fetch") ? "Processor connect nahi hua. `npm run processor` terminal mein running rakho. Browser Local Network / Loopback permission maange toh Allow karo." : message);
+    } finally { setConnecting(false); }
   }
-
   function chooseFile(next) {
-    setError("");
-    setJob(null);
+    setError(""); setJob(null);
     if (!next) return;
-    if (!/\.csv$/i.test(next.name)) {
-      setFile(null);
-      setStatus("idle");
-      setError("Please projection CSV file upload karo (.csv).");
-      return;
-    }
-    setFile(next);
-    setStatus("ready");
-    setProgress(0);
+    if (!/\\.csv$/i.test(next.name)) { setFile(null); setStatus("idle"); setError("Please projection CSV file upload karo (.csv)."); return; }
+    setFile(next); setStatus("ready"); setProgress(0);
   }
-
   async function refreshJob(id) {
-    const response = await localFetch(`${API}/api/jobs/${encodeURIComponent(id)}`, {
-      headers: { "X-Processor-Token": token },
-      cache: "no-store"
-    });
+    const response = await localFetch(`${API}/api/jobs/${encodeURIComponent(id)}`, { headers: { "X-Processor-Token": token }, cache: "no-store" });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || "Processing status read nahi ho saka.");
-    setJob(data);
-    setProgress(data.progress || 0);
-    setStage(data.stage || "");
-    if (data.status === "completed") {
-      setStatus("done");
-      return;
-    }
-    if (data.status === "error") {
-      setStatus("error");
-      throw new Error(data.error || "CSV processing fail hui.");
-    }
+    setJob(data); setProgress(data.progress || 0); setStage(data.stage || "");
+    if (data.status === "completed") { setStatus("done"); return; }
+    if (data.status === "error") { setStatus("error"); throw new Error(data.error || "CSV processing fail hui."); }
     setStatus("processing");
-    poll.current = setTimeout(() => refreshJob(id).catch(e => {
-      setStatus("error");
-      setError(e.message || "Job status read failed.");
-    }), 1200);
+    poll.current = setTimeout(() => refreshJob(id).catch(e => { setStatus("error"); setError(e.message || "Job status read failed."); }), 1200);
   }
-
   function startProcessing() {
-    if (!connected) {
-      setError("Pehle local processor connect karo.");
-      return;
-    }
-    if (!file) {
-      setError("Pehle CSV file select karo.");
-      return;
-    }
+    if (!connected) { setError("Pehle local processor connect karo."); return; }
+    if (!file) { setError("Pehle CSV file select karo."); return; }
     if (poll.current) clearTimeout(poll.current);
-    setError("");
-    setJob(null);
-    setStatus("uploading");
-    setUploadProgress(0);
-    setStage("Uploading CSV to your own laptop");
-
-    const body = new FormData();
-    body.append("file", file, file.name);
-    setUploadProgress(10);
-    localFetch(`${API}/api/jobs`, {
-      method: "POST",
-      headers: { "X-Processor-Token": token },
-      body
-    }).then(async (response) => {
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data.jobId) {
-        throw new Error(data.error || `Upload failed: HTTP ${response.status}`);
-      }
-      setUploadProgress(100);
-      setStage("Upload complete. Streaming CSV processing started.");
-      return refreshJob(data.jobId);
-    }).catch((e) => {
-      setStatus("error");
-      setError(e.message || "CSV upload/processing could not start.");
-    });
+    setError(""); setJob(null); setStatus("uploading"); setUploadProgress(0); setStage("Uploading CSV to your own laptop");
+    const body = new FormData(); body.append("file", file, file.name); setUploadProgress(10);
+    localFetch(`${API}/api/jobs`, { method: "POST", headers: { "X-Processor-Token": token }, body })
+      .then(async response => {
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.jobId) throw new Error(data.error || `Upload failed: HTTP ${response.status}`);
+        setUploadProgress(100); setStage("Upload complete. Streaming CSV processing started."); return refreshJob(data.jobId);
+      }).catch(e => { setStatus("error"); setError(e.message || "CSV upload/processing could not start."); });
   }
-
   async function downloadWorkbook() {
     if (!job?.id) return;
     setError("");
     try {
-      const response = await localFetch(`${API}/api/jobs/${encodeURIComponent(job.id)}/ticket`, {
-        method: "POST",
-        headers: { "X-Processor-Token": token }
-      });
+      const response = await localFetch(`${API}/api/jobs/${encodeURIComponent(job.id)}/ticket`, { method: "POST", headers: { "X-Processor-Token": token } });
       const body = await response.json().catch(() => ({}));
       if (!response.ok || !body.url) throw new Error(body.error || "Download link could not be created.");
-      const anchor = document.createElement("a");
-      anchor.href = body.url;
-      anchor.download = job.filename || "Morning_Aging_Report.xlsx";
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
+      const anchor = document.createElement("a"); anchor.href = body.url; anchor.download = job.filename || "Morning_Aging_Report.xlsx";
+      document.body.appendChild(anchor); anchor.click(); anchor.remove();
       setStage("Download started. Local processor terminal open rakho jab tak file complete download na ho.");
-    } catch (e) {
-      setError(e.message || "Download start nahi ho saka.");
-    }
+    } catch (e) { setError(e.message || "Download start nahi ho saka."); }
   }
-
-  function disconnect() {
-    setConnected(false);
-    localStorage.removeItem(TOKEN_KEY);
-    setToken("");
+  function disconnect() { setConnected(false); localStorage.removeItem(TOKEN_KEY); setToken(""); }
+  function openMailSettings(id) {
+    const saved = mailSettings[id] || DEFAULT_MAIL[id];
+    setMailDraft({ report: id, to: saved.to.join(", "), cc: saved.cc.join(", "), subject: saved.subject, body: saved.body });
+    setPage(`${id}-settings`);
   }
-
+  function saveMailSettings() {
+    const split = value => value.split(/[;,\\n]/).map(v => v.trim()).filter(Boolean);
+    setMailSettings(prev => ({ ...prev, [mailDraft.report]: { to: split(mailDraft.to), cc: split(mailDraft.cc), subject: mailDraft.subject, body: mailDraft.body } }));
+    setNotice("Mail settings saved on this browser."); setTimeout(() => setNotice(""), 3500);
+  }
+  function showSendNotice(report) {
+    setNotice(`${report} email sending integration abhi connect nahi hai. Settings save ho sakti hain; actual sending ke liye mail service integration required hai.`);
+    setTimeout(() => setNotice(""), 5500);
+  }
   const preview = job?.reportPreview || [];
+  const currentReport = REPORTS.find(r => r.id === page) || REPORTS.find(r => page === `${r.id}-settings`);
+  const isSettings = page.endsWith("-settings");
+  const currentSettingsReport = isSettings ? REPORTS.find(r => `${r.id}-settings` === page) : null;
 
-  return (
-    <main className="shell">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-icon"><BarChart3 size={24} /></div>
-          <div><b>Morning Aging</b><span>Report Generator</span></div>
-        </div>
-        <div className={`pill ${connected ? "online" : "offline"}`}><i />{connected ? "Local Processor Connected" : "Local Processor Offline"}</div>
-        <a className="help" href="#help"><Headphones size={16} /> Help</a>
-      </header>
+  function Header() {
+    return <header className="topbar">
+      <button className="mobile-menu" onClick={() => setMobileNav(v => !v)} aria-label="Toggle menu">{mobileNav ? <X /> : <Menu />}</button>
+      <div className="brand"><div className="brand-icon"><BarChart3 size={23} /></div><div><b>PST Reports</b><span>Aging & Mail Automation</span></div></div>
+      <nav className="top-nav"><button className={page === "dashboard" ? "active" : ""} onClick={() => setPage("dashboard")}>Dashboard</button><button className={page === "reports" ? "active" : ""} onClick={() => setPage("reports")}>Reports</button></nav>
+      <div className={`pill ${connected ? "online" : "offline"}`}><i />{connected ? "Processor Online" : "Processor Offline"}</div>
+      <button className="icon-btn" title="Notifications"><Bell size={18} /></button>
+      <div className="profile"><span className="avatar">T</span><div><b>Admin</b><small>Report Manager</small></div></div>
+    </header>;
+  }
+  function Sidebar() {
+    return <aside className={`sidebar ${mobileNav ? "open" : ""}`}>
+      <button className={page === "dashboard" ? "selected" : ""} onClick={() => { setPage("dashboard"); setMobileNav(false); }}><LayoutDashboard />Dashboard</button>
+      <div className="side-label">REPORT SECTIONS</div>
+      {REPORTS.map(r => { const Icon = r.icon; return <button key={r.id} className={page === r.id || page === `${r.id}-settings` ? "selected" : ""} onClick={() => { setPage(r.id); setMobileNav(false); }}><Icon className={r.color} />{r.short}<ChevronRight className="side-arrow" /></button>; })}
+      <div className="sidebar-bottom"><div className="side-help"><Headphones size={17} /><span>Need help?<small>Processor setup guide</small></span></div><span className="version">v2.2.1</span></div>
+    </aside>;
+  }
+  function UploadPanel() {
+    return <section className="upload-panel">
+      <div className="upload-drop" onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={e => { e.preventDefault(); setDragging(false); chooseFile(e.dataTransfer.files?.[0]); }}>
+        <input ref={picker} type="file" hidden accept=".csv,text/csv" onChange={e => chooseFile(e.target.files?.[0])} />
+        <div className="cloud-icon"><UploadCloud size={30} /></div><h3>{file ? file.name : "Upload Projection CSV"}</h3>
+        <p>{file ? `${prettySize(file.size)} · Ready to process` : "Upload once — reports for all 3 sections will be generated."}</p>
+        <button className="primary-btn" onClick={() => picker.current?.click()} disabled={status === "uploading" || status === "processing"}><FileSpreadsheet size={16} />Choose CSV File</button>
+      </div>
+      <div className="upload-meta">
+        <div className="source-file"><FileSpreadsheet size={27} /><div><b>{file ? file.name : "No projection file selected"}</b><small>{file ? prettySize(file.size) : "CSV file · Upload one time only"}</small></div>{file && <CheckCircle2 className="file-check" />}</div>
+        <div className="last-processed"><Clock3 size={18} /><div><small>Last Processed</small><b>{job?.completedAt ? new Date(job.completedAt).toLocaleString("en-IN") : "Not processed yet"}</b></div></div>
+        <button className="outline-btn" onClick={startProcessing} disabled={!file || !connected || status === "uploading" || status === "processing"}><RefreshCw size={15} />{job ? "Reprocess" : "Process CSV"}</button>
+      </div>
+      {(status === "uploading" || status === "processing") && <div className="progress-line"><div><b>{stage || "Processing projection"}</b><strong>{status === "uploading" ? uploadProgress : progress}%</strong></div><div className="track"><i style={{ width: `${status === "uploading" ? uploadProgress : progress}%` }} /></div></div>}
+      {error && <div className="error"><AlertTriangle size={17} />{error}</div>}
+      {status === "done" && <div className="notice-success"><CheckCircle2 size={17} />Existing processor workbook generated. The CS and Security report outputs require the processor update before they can show as ready.</div>}
+    </section>;
+  }
+  function ReportCard({ report }) {
+    const Icon = report.icon;
+    const settings = mailSettings[report.id] || DEFAULT_MAIL[report.id];
+    const count = report.id === "morning" ? job?.rowsProcessed : report.id === "security" ? job?.bucketTotals?.Security : job?.bucketTotals?.CS;
+    const generated = report.id === "morning" && status === "done";
+    return <article className="report-card">
+      <div className="report-head"><div className={`report-icon ${report.color}`}><Icon size={25} /></div><div className="report-heading"><h3>{report.title}</h3><p>{report.description}</p></div><span className={`status-tag ${generated ? "ready" : "waiting"}`}><i />{generated ? "Ready" : "Awaiting processor"}</span></div>
+      <div className="report-stats"><div><small>Total Shipments</small><strong>{count != null ? Number(count).toLocaleString("en-IN") : "—"}</strong></div><div className="progress-ring"><b>{generated ? "100%" : "—"}</b><small>{generated ? "Processed" : "Pending"}</small></div></div>
+      <div className="excel-row"><div><FileSpreadsheet size={21} /><span><b>{report.file}</b><small>{generated ? prettySize(job?.outputSize || 0) : "Excel output pending"}</small></span></div><div className="row-actions"><button title="Preview" onClick={() => setPage(report.id)}><Eye size={17} /></button><button title="Download" onClick={() => report.id === "morning" && generated ? downloadWorkbook() : showSendNotice(report.title)}><Download size={17} /></button></div></div>
+      <div className="recipient-block"><b><Mail size={15} /> Mail Recipients</b><div className="recipient-line"><label>To</label><span>{settings.to.length ? settings.to.join(", ") : "No recipients saved"}</span></div><div className="recipient-line"><label>CC</label><span>{settings.cc.length ? settings.cc.join(", ") : "No CC saved"}</span></div></div>
+      <div className="card-actions"><button className="send-btn" onClick={() => showSendNotice(report.title)}><Send size={16} />Send {report.short} Mail</button><button className="settings-btn" onClick={() => openMailSettings(report.id)}><Settings size={16} />Settings</button></div>
+    </article>;
+  }
+  function Dashboard() {
+    return <><div className="page-heading"><div><span className="welcome">Welcome back</span><h1>Morning Aging Automation</h1><p>Generate reports from one projection file and send each report separately.</p></div><div className="summary-strip"><div><FileSpreadsheet /><b>{job?.rowsProcessed ? Number(job.rowsProcessed).toLocaleString("en-IN") : "—"}</b><small>Total Shipments</small></div><div><Sun /><b>{job?.rowsProcessed ? Number(job.rowsProcessed).toLocaleString("en-IN") : "—"}</b><small>Morning Aging</small></div><div><Users /><b>{job?.bucketTotals?.CS ?? "—"}</b><small>CS Aging</small></div><div><ShieldCheck /><b>{job?.bucketTotals?.Security ?? "—"}</b><small>Security Aging</small></div></div></div>
+      <UploadPanel />
+      <div className="section-title"><div><h2>Report Sections</h2><p>Each report has its own Excel output, recipients and send controls.</p></div><span className="small-count">3 REPORTS</span></div>
+      <div className="report-grid">{REPORTS.map(report => <ReportCard key={report.id} report={report} />)}</div>
+      <div className="dashboard-foot"><ShieldCheck size={16} />CSV processing stays on your own laptop. Saved mail recipients are stored in this browser.</div></>;
+  }
+  function ReportPage({ report }) {
+    const Icon = report.icon;
+    const settings = mailSettings[report.id] || DEFAULT_MAIL[report.id];
+    const generated = report.id === "morning" && status === "done";
+    return <><div className="page-heading report-page-heading"><div><span className="welcome">REPORT SECTION</span><h1><Icon className={report.color} />{report.title}</h1><p>{report.description}. This section is independent from the other two reports.</p></div><button className="outline-btn" onClick={() => setPage("dashboard")}><LayoutDashboard size={15} />Dashboard</button></div>
+      <UploadPanel />
+      <div className="detail-grid"><article className="detail-card"><div className="detail-title"><FileSpreadsheet /><div><h2>Excel Report</h2><p>{report.file}</p></div><span className={`status-tag ${generated ? "ready" : "waiting"}`}>{generated ? "Ready" : "Awaiting processor"}</span></div><div className="detail-placeholder">{generated ? <><CheckCircle2 size={28} /><b>Report generated</b><span>Current processor workbook is available for download.</span><button className="primary-btn" onClick={downloadWorkbook}><Download size={16} />Download Excel</button></> : <><Clock3 size={28} /><b>Report output not available yet</b><span>The current local processor only returns the Morning Aging workbook. CS and Security report generation will become available after its processing update.</span></>}</div></article>
+      <article className="detail-card"><div className="detail-title"><Mail /><div><h2>Mail Recipients</h2><p>Saved separately for this report</p></div><button className="settings-btn" onClick={() => openMailSettings(report.id)}><Settings size={15} />Edit</button></div><div className="recipient-detail"><label>TO</label><p>{settings.to.length ? settings.to.join(", ") : "No recipient email IDs saved."}</p><label>CC</label><p>{settings.cc.length ? settings.cc.join(", ") : "No CC email IDs saved."}</p></div><button className="send-btn full" onClick={() => showSendNotice(report.title)}><Send size={16} />Send {report.short} Mail</button></article></div>
+      {report.id === "morning" && generated && <div className="preview-card"><div className="preview-title"><b>Morning Aging Report Preview</b><span>First 18 rows</span></div><div className="table-scroll"><table><thead><tr><th>remark</th><th>sr</th>{AGING.map(a => <th key={a}>{a}</th>)}<th>Grand Total</th></tr></thead><tbody>{preview.map((r,i)=><tr key={i} className={r.isSubtotal || r.isGrand ? "subtotal" : ""}><td>{r.remark}</td><td>{r.sr}</td>{AGING.map(a=><td key={a}>{r.counts?.[a] ? Number(r.counts[a]).toLocaleString("en-IN") : ""}</td>)}<td>{Number(r.total || 0).toLocaleString("en-IN")}</td></tr>)}</tbody></table></div></div>}
+    </>;
+  }
+  function SettingsPage({ report }) {
+    const Icon = report.icon;
+    return <><div className="page-heading"><div><span className="welcome">MAIL SETTINGS</span><h1><Icon className={report.color} />{report.title}</h1><p>Recipients and email template are saved independently for this report.</p></div></div>
+      <section className="settings-panel"><div className="settings-form">
+        <label>To (Recipients)</label><textarea rows="2" value={mailDraft.to} onChange={e => setMailDraft(v => ({ ...v, to: e.target.value }))} placeholder="Enter email IDs separated by commas" />
+        <label>CC</label><textarea rows="2" value={mailDraft.cc} onChange={e => setMailDraft(v => ({ ...v, cc: e.target.value }))} placeholder="Enter CC email IDs separated by commas" />
+        <label>Email Subject</label><input value={mailDraft.subject} onChange={e => setMailDraft(v => ({ ...v, subject: e.target.value }))} />
+        <label>Email Body</label><textarea rows="7" value={mailDraft.body} onChange={e => setMailDraft(v => ({ ...v, body: e.target.value }))} />
+        <p className="template-hint">Use <code>{{"{{DATE}}"}}</code> to insert the report date when mail integration is connected.</p>
+        <div className="settings-actions"><button className="outline-btn" onClick={() => setPage(report.id)}>Cancel</button><button className="primary-btn" onClick={saveMailSettings}><Save size={16} />Save Settings</button></div>
+      </div></section>
+    </>;
+  }
 
-      <section className="hero">
-        <div className="eyebrow"><Zap size={14} /> STREAMING CSV WORKFLOW</div>
-        <h1>Morning Aging Report Generator</h1>
-        <p>Upload your CSV projection. Get cleaned processed data and a ready-to-use aging report in <strong>one Excel file</strong>.</p>
-      </section>
-
-      <section className="upload-card">
-        <aside className="side">
-          <div className="feature green"><FileSpreadsheet size={26} /></div>
-          <h3>One Excel File</h3>
-          <p>Report + complete processed data in one workbook.</p>
-        </aside>
-
-        <div className="center">
-          <div className="processor">
-            <div className={`processor-icon ${connected ? "ok" : ""}`}>{connected ? <Wifi /> : <HardDrive />}</div>
-            <div><b>{connected ? "Your laptop is connected" : "Connect your local processor"}</b><span>{connected ? "Large-file processing is ready." : "Run the processor on your laptop and enter its key."}</span></div>
-          </div>
-
-          {!connected && <div className="connect-form">
-            <label htmlFor="processor-key">Local processor key</label>
-            <input id="processor-key" type="password" value={token} onChange={e => setToken(e.target.value)} placeholder="Paste key from processor terminal" autoComplete="off" />
-            <button onClick={connect} disabled={connecting}>{connecting ? <LoaderCircle className="spin" /> : <Wifi size={16} />}{connecting ? "Connecting..." : "Connect Processor"}</button>
-          </div>}
-          {connected && <button className="disconnect" onClick={disconnect}>Disconnect processor</button>}
-
-          <a
-            className="processor-download"
-            href="https://github.com/taffuwebx09/morning-aging-report-generator-/archive/refs/heads/main.zip"
-            download
-          >
-            <Download size={16} />
-            <span><b>Download Windows Processor</b><small>One-time setup · ZIP · Windows</small></span>
-          </a>
-
-          <div className={`drop ${dragging ? "drag" : ""}`} onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={e => { e.preventDefault(); setDragging(false); chooseFile(e.dataTransfer.files?.[0]); }}>
-            <input ref={picker} type="file" hidden accept=".csv,text/csv" onChange={e => chooseFile(e.target.files?.[0])} />
-            <div className="upload-icon"><UploadCloud size={29} /></div>
-            <h2>{file ? file.name : "Upload Projection CSV"}</h2>
-            <p>{file ? `${prettySize(file.size)} · Ready to process` : "Drag & drop your CSV file here, or choose from your computer."}</p>
-            <button className="choose" onClick={() => picker.current?.click()} disabled={status === "uploading" || status === "processing"}><FileSpreadsheet size={16} />Choose CSV File</button>
-            <small><LockKeyhole size={12} /> CSV is sent only to your own laptop. No remote file upload.</small>
-          </div>
-
-          {file && <div className="file-row"><div><FileSpreadsheet size={17} /><span><b>{file.name}</b><small>{prettySize(file.size)}</small></span></div><button onClick={() => { setFile(null); setJob(null); setStatus("idle"); setError(""); }}>Change</button></div>}
-
-          {file && status !== "uploading" && status !== "processing" && status !== "done" && <button className="process" onClick={startProcessing} disabled={!connected}><Zap size={17} />Process CSV & Generate Excel</button>}
-
-          {(status === "uploading" || status === "processing") && <div className="progress-card">
-            <div><b>{status === "uploading" ? "Uploading CSV to laptop" : stage || "Processing CSV"}</b><strong>{status === "uploading" ? `${uploadProgress}%` : `${progress}%`}</strong></div>
-            <div className="track"><i style={{ width: `${status === "uploading" ? uploadProgress : progress}%` }} /></div>
-            <small>{status === "uploading" ? "Keep this tab open while uploading." : "CSV stream parsing and Excel writing are running on your laptop."}</small>
-          </div>}
-
-          {status === "done" && job && <div className="result-card">
-            <div className="success"><CheckCircle2 /><div><b>Workbook generated successfully</b><small>{(job.rowsProcessed || 0).toLocaleString("en-IN")} records · {prettySize(job.outputSize || 0)}</small></div></div>
-            <div className="buckets">{["OPS", "CS", "Security"].map(name => <div key={name}><span>{name}</span><b>{(job.bucketTotals?.[name] || 0).toLocaleString("en-IN")}</b></div>)}</div>
-            <div className="result-meta"><span>Exported rows: {(job.exportedRows || 0).toLocaleString("en-IN")}</span><span>Processed Data sheets: {job.dataSheets || 1}</span></div>
-            {(job.warnings || []).length > 0 && <div className="warnings"><AlertTriangle size={17} /><div><b>Review warnings</b><ul>{job.warnings.map((w, i) => <li key={i}>{w}</li>)}</ul></div></div>}
-            <div className="preview">
-              <div className="preview-title"><b>Morning Aging Report Preview</b><span>First 18 rows</span></div>
-              <div className="table-scroll"><table><thead><tr><th>remark</th><th>sr</th>{AGING.map(a => <th key={a}>{a}</th>)}<th>Grand Total</th></tr></thead><tbody>
-                {preview.map((r, i) => <tr key={i} className={r.isSubtotal || r.isGrand ? "subtotal" : ""}><td>{r.remark}</td><td>{r.sr}</td>{AGING.map(a => <td key={a}>{r.counts?.[a] ? Number(r.counts[a]).toLocaleString("en-IN") : ""}</td>)}<td>{Number(r.total || 0).toLocaleString("en-IN")}</td></tr>)}
-              </tbody></table></div>
-            </div>
-            <button className="download" onClick={downloadWorkbook}><Download size={18} />Download Complete Excel (Report + Data)</button>
-            <small className="download-note">One workbook · Morning Aging Report first · Processed Data next.</small>
-          </div>}
-
-          {error && <div className="error"><AlertTriangle size={17} /><span>{error}</span></div>}
-        </div>
-
-        <aside className="side">
-          <div className="feature amber"><Zap size={27} /></div>
-          <h3>Auto Processing</h3>
-          <p>Waybill cleanup, selected remark updates and aging summary.</p>
-        </aside>
-      </section>
-
-      <section className="features">
-        <article><div><Brush /></div><b>Waybill Cleanup</b><span>Comma, backtick and apostrophe removed.</span></article>
-        <article><div><Repeat2 /></div><b>Remark Mapping</b><span>Only your agreed SR-to-remark rules.</span></article>
-        <article><div><BarChart3 /></div><b>Aging Summary</b><span>OPS, CS, Security and Grand Total.</span></article>
-        <article><div><ShieldCheck /></div><b>Data Validation</b><span>Blank and unknown aging bucket warnings.</span></article>
-      </section>
-
-      <section className="help-section" id="help">
-        <h3><ShieldCheck size={17} />Before processing</h3>
-        <p>1. Run <code>npm run processor</code> in a terminal on this laptop.</p>
-        <p>2. Copy the local processor key printed in the terminal and connect above.</p>
-        <p>3. Keep the processor terminal open until the workbook download finishes.</p>
-      </section>
-      <footer><span>Morning Aging Report Generator</span><span>Automated · Accurate · Local processing · v2.1</span></footer>
-    </main>
-  );
+  return <div className="app-shell"><Header /><div className="app-body"><Sidebar /><main className="main-content">
+    {page === "dashboard" && <Dashboard />}
+    {page === "reports" && <><div className="page-heading"><div><span className="welcome">ALL REPORTS</span><h1>Report Sections</h1><p>Select a report to view its workbook status and email settings.</p></div></div><div className="report-grid">{REPORTS.map(report => <ReportCard key={report.id} report={report} />)}</div></>}
+    {currentReport && !isSettings && <ReportPage report={currentReport} />}
+    {isSettings && currentSettingsReport && <SettingsPage report={currentSettingsReport} />}
+    {notice && <div className="toast"><CheckCircle2 size={17} />{notice}<button onClick={() => setNotice("")}>×</button></div>}
+    <footer><span>PST Reports · Aging & Mail Automation</span><span>Local processing · v2.2.1</span></footer>
+  </main></div></div>;
 }
-
 createRoot(document.getElementById("root")).render(<App />);
