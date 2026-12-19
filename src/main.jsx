@@ -79,7 +79,7 @@ function App() {
   function chooseFile(next) {
     setError(""); setJob(null);
     if (!next) return;
-    if (!/\\.csv$/i.test(next.name)) { setFile(null); setStatus("idle"); setError("Please projection CSV file upload karo (.csv)."); return; }
+    if (!/\.csv$/i.test(next.name)) { setFile(null); setStatus("idle"); setError("Please projection CSV file upload karo (.csv)."); return; }
     setFile(next); setStatus("ready"); setProgress(0);
   }
   async function refreshJob(id) {
