@@ -193,12 +193,12 @@ function App() {
     return <section className="upload-panel">
       <div className="upload-drop" onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={e => { e.preventDefault(); setDragging(false); chooseFile(e.dataTransfer.files?.[0]); }}>
         <input ref={picker} type="file" hidden accept=".csv,text/csv" onChange={e => chooseFile(e.target.files?.[0])} />
-        <div className="cloud-icon"><UploadCloud size={30} /></div><h3>{file ? file.name : "Upload Projection CSV"}</h3>
+        <div className="cloud-icon"><UploadCloud size={30} /></div><h3>{file ? file.name : job?.originalName || "Upload Projection CSV"}</h3>
         <p>{file ? `${prettySize(file.size)} · Ready to process` : "Upload once — reports for all 3 sections will be generated."}</p>
         <button className="primary-btn" onClick={() => picker.current?.click()} disabled={status === "uploading" || status === "processing"}><FileSpreadsheet size={16} />Choose CSV File</button>
       </div>
       <div className="upload-meta">
-        <div className="source-file"><FileSpreadsheet size={27} /><div><b>{file ? file.name : "No projection file selected"}</b><small>{file ? prettySize(file.size) : "CSV file · Upload one time only"}</small></div>{file && <CheckCircle2 className="file-check" />}</div>
+        <div className="source-file"><FileSpreadsheet size={27} /><div><b>{file ? file.name : job?.originalName || "No projection file selected"}</b><small>{file ? prettySize(file.size) : job?.uploadSize ? `${prettySize(job.uploadSize)} · Saved report source` : "CSV file · Upload one time only"}</small></div>{file && <CheckCircle2 className="file-check" />}</div>
         <div className="last-processed"><Clock3 size={18} /><div><small>Last Processed</small><b>{job?.completedAt ? new Date(job.completedAt).toLocaleString("en-IN") : "Not processed yet"}</b></div></div>
         <button className="outline-btn" onClick={startProcessing} disabled={!file || !connected || status === "uploading" || status === "processing"}><RefreshCw size={15} />{job ? "Reprocess" : "Process CSV"}</button>
       </div>
