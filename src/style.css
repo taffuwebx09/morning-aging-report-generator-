@@ -47,3 +47,16 @@
 .processor-connected small{font-size:10px;color:#59836a;margin-top:3px}
 .processor-disconnect{background:#fff;color:#a33d4b;border:1px solid #f0dce0}
 @media(max-width:680px){.topbar{gap:10px;padding:0 14px}.brand{min-width:0}.brand span{display:none}.processor-connect-wrap{margin-left:auto}.processor-status{padding:8px 10px;font-size:10px}.processor-connect-popover{right:-52px}}
+
+
+/* Report design toolbar */
+.design-toolbar{margin:0 0 13px;padding:13px;background:#faf9fd;border:1px solid #ece7f4;border-radius:12px}
+.design-toolbar-heading{display:flex;align-items:center;gap:8px;color:#4e2b91;font-size:11px;margin-bottom:11px}
+.design-toolbar-heading span{margin-left:auto;color:#8b849a;font-size:9px;font-weight:500}
+.design-controls{display:flex;align-items:flex-end;flex-wrap:wrap;gap:10px}
+.design-controls label{display:flex;align-items:center;gap:6px;color:#655d73;font-size:9px;font-weight:700;background:#fff;border:1px solid #eee9f5;border-radius:8px;padding:6px 8px}
+.design-controls input[type=color]{width:25px;height:23px;padding:1px;border:0;background:transparent;cursor:pointer}
+.design-controls select{max-width:105px;border:1px solid #e8e2f0;border-radius:5px;padding:4px;background:#fff;color:#403650;font-size:10px}
+.design-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+.design-actions .primary-btn,.design-actions .outline-btn{font-size:10px;padding:8px 11px}
+@media(max-width:560px){.design-toolbar-heading{align-items:flex-start;flex-wrap:wrap}.design-toolbar-heading span{width:100%;margin-left:24px}.design-actions{justify-content:stretch}.design-actions button{flex:1}}
