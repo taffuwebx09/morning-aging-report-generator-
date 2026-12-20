@@ -374,6 +374,42 @@ async function createWorkbook(job, cleanedPath, outputPath, summary) {
   update(job, { exportedRows, dataSheets: sheetNo });
 }
 
+
+async function createSeparateReportFiles(job, summary) {
+  const reportPaths = {};
+  const reports = [
+    { id: "morning", name: "Morning_Aging_Report.xlsx", title: "Morning Aging Report", headers: ["remark", "sr", ...AGING, "Grand Total"], rows: summary.reportRows },
+    { id: "cs", name: "CS_Aging_Report.xlsx", title: "CS Aging Report", headers: ["client", "Count of waybill_number"], rows: [...summary.csRows, { client: "Grand Total", count: summary.csGrandTotal, isGrand: true }] },
+    { id: "security", name: "Security_Aging_Report.xlsx", title: "Security Aging Report", headers: ["remark", "sr", ...AGING, "Grand Total"], rows: summary.securityRows }
+  ];
+  for (const report of reports) {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = "PST Reports";
+    const sheet = workbook.addWorksheet(report.title);
+    sheet.columns = report.id === "cs"
+      ? [{ width: 52 }, { width: 24 }]
+      : [{ width: 16 }, { width: 48 }, ...AGING.map(() => ({ width: 12 })), { width: 15 }];
+    const header = sheet.addRow(report.headers);
+    formatHeader(header);
+    for (const item of report.rows) {
+      let values;
+      if (report.id === "cs") values = [item.client, item.count];
+      else values = [item.remark, item.sr, ...AGING.map(a => item.counts[a] || null), item.total || null];
+      const row = sheet.addRow(values);
+      if (item.isSubtotal || item.isGrand) formatTotal(row, Boolean(item.isGrand));
+      row.eachCell({ includeEmpty: true }, (cell, col) => {
+        cell.alignment = { horizontal: report.id === "cs" ? "center" : (col >= 3 ? "right" : "left"), vertical: "middle" };
+        if (report.id === "cs" ? col === 2 : col >= 3) cell.numFmt = "#,##0";
+      });
+    }
+    sheet.views = [{ state: "frozen", ySplit: 1, ...(report.id !== "cs" ? { xSplit: 2 } : {}) }];
+    const filePath = path.join(job.dir, report.name);
+    await workbook.xlsx.writeFile(filePath);
+    reportPaths[report.id] = filePath;
+  }
+  return reportPaths;
+}
+
 async function cleanupJob(id, delay = RETENTION_MS) {
   const old = cleanupTimers.get(id);
   if (old) clearTimeout(old);
@@ -408,10 +444,11 @@ async function processJob(job) {
       securityTotal: summary.securityRows.find(row => row.isGrand)?.total || 0
     });
     await createWorkbook(job, cleanPath, outputPath, summary);
+    const reportPaths = await createSeparateReportFiles(job, summary);
     const stat = await fs.stat(outputPath);
     update(job, {
       status: "completed", progress: 100, stage: "Excel workbook ready", completedAt: Date.now(),
-      outputPath, outputSize: stat.size,
+      outputPath, reportPaths, outputSize: stat.size,
       filename: `${job.fileBase}_Aging_Reports.xlsx`
     });
     await fs.writeFile(ACTIVE_STATE, JSON.stringify({ ...job, inputPath: undefined }), "utf8");
