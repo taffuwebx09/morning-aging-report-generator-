@@ -21,6 +21,7 @@ const UPLOADS = path.join(ROOT, "uploads");
 const ACTIVE_STATE = path.join(ROOT, "active-job.json");
 const CREDENTIAL_DIR = path.join(os.homedir(), ".morning-aging-report-processor");
 const TOKEN_FILE = path.join(CREDENTIAL_DIR, "token");
+const MAIL_CONFIG_FILE = path.join(CREDENTIAL_DIR, "mail-config.json");
 
 const AGING = ["0 days", "1 days", "2 days", "3 days", "4 days", "5 days", ">5 days"];
 const PRIMARY = ["OPS", "CS", "Security"];
@@ -60,6 +61,7 @@ function cors(req, res, next) {
   next();
 }
 app.use(cors);
+app.use(express.json({ limit: "1mb" }));
 
 function safeEqual(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
@@ -467,6 +469,10 @@ await fs.mkdir(UPLOADS, { recursive: true });
 await fs.mkdir(ROOT, { recursive: true });
 await fs.mkdir(CREDENTIAL_DIR, { recursive: true });
 try {
+  const mailConfig = JSON.parse(await fs.readFile(MAIL_CONFIG_FILE, "utf8"));
+  for (const [key, value] of Object.entries(mailConfig)) if (value && !process.env[key]) process.env[key] = String(value);
+} catch {}
+try {
   processorToken = (await fs.readFile(TOKEN_FILE, "utf8")).trim();
 } catch {
   processorToken = crypto.randomBytes(32).toString("hex");
@@ -553,7 +559,7 @@ app.post("/api/jobs/:id/ticket", auth, (req, res) => {
   const filename = reportId === "all" ? j.filename : path.basename(filePath);
   const ticket = crypto.randomBytes(24).toString("hex");
   tickets.set(ticket, { jobId: j.id, filePath, filename, expiresAt: Date.now() + 60_000 });
-  res.json({ url: `http://${HOST}:${PORT}/api/jobs/${j.id}/download?ticket=${ticket}` });
+  res.json({ url: `http://${HOST}:${PORT}/api/jobs/${j.id}/download?ticket=${ticket}`, filename });
 });
 
 function escapeHtml(value) {
