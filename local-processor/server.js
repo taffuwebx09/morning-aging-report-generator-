@@ -460,8 +460,8 @@ app.get("/api/state", auth, async (_req, res) => {
     const saved = JSON.parse(await fs.readFile(ACTIVE_STATE, "utf8"));
     if (saved?.id && saved?.outputPath && await fs.stat(saved.outputPath).then(() => true).catch(() => false)) {
       jobs.set(saved.id, saved);
-      const { id, status, progress, stage, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt } = saved;
-      return res.json({ id, status, progress, stage, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt });
+      const { id, status, progress, stage, originalName, uploadSize, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt } = saved;
+      return res.json({ id, status, progress, stage, originalName, uploadSize, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt });
     }
   } catch {}
   res.json({ job: null });
@@ -485,7 +485,7 @@ app.post("/api/jobs", auth, upload.single("file"), async (req, res) => {
     const inputPath = path.join(dir, "input.csv");
     await fs.rename(req.file.path, inputPath);
     const job = {
-      id, dir, inputPath, originalName: req.file.originalname,
+      id, dir, inputPath, originalName: req.file.originalname, uploadSize: req.file.size,
       fileBase: safeFileBase(req.file.originalname), status: "queued",
       progress: 0, stage: "Queued", rowsProcessed: 0,
       createdAt: Date.now(), updatedAt: Date.now()
@@ -502,8 +502,8 @@ app.post("/api/jobs", auth, upload.single("file"), async (req, res) => {
 app.get("/api/jobs/:id", auth, (req, res) => {
   const j = jobs.get(req.params.id);
   if (!j) return res.status(404).json({ error: "Job expire ho gaya ya exist nahi karta." });
-  const { id, status, progress, stage, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt, error } = j;
-  res.json({ id, status, progress, stage, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt, error });
+  const { id, status, progress, stage, originalName, uploadSize, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt, error } = j;
+  res.json({ id, status, progress, stage, originalName, uploadSize, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt, error });
 });
 
 app.post("/api/jobs/:id/ticket", auth, (req, res) => {
