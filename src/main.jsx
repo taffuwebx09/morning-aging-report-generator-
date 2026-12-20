@@ -126,11 +126,11 @@ function App() {
         setUploadProgress(100); setStage("Upload complete. Streaming CSV processing started."); return refreshJob(data.jobId);
       }).catch(e => { setStatus("error"); setError(e.message || "CSV upload/processing could not start."); });
   }
-  async function downloadWorkbook() {
+  async function downloadWorkbook(reportId = "all") {
     if (!job?.id) return;
     setError("");
     try {
-      const response = await localFetch(`${API}/api/jobs/${encodeURIComponent(job.id)}/ticket`, { method: "POST", headers: { "X-Processor-Token": token } });
+      const response = await localFetch(`${API}/api/jobs/${encodeURIComponent(job.id)}/ticket`, { method: "POST", headers: { "X-Processor-Token": token, "Content-Type": "application/json" }, body: JSON.stringify({ reportId }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok || !body.url) throw new Error(body.error || "Download link could not be created.");
       const anchor = document.createElement("a"); anchor.href = body.url; anchor.download = job.filename || "Morning_Aging_Report.xlsx";
@@ -161,6 +161,21 @@ function App() {
     const split = value => value.split(/[;,\\n]/).map(v => v.trim()).filter(Boolean);
     setMailSettings(prev => ({ ...prev, [mailDraft.report]: { to: split(mailDraft.to), cc: split(mailDraft.cc), subject: mailDraft.subject, body: mailDraft.body } }));
     setNotice("Mail settings saved on this browser."); setTimeout(() => setNotice(""), 3500);
+  }
+  async function sendReportMail(reportId) {
+    if (!connected || !job?.id) { setError("Mail send karne se pehle local processor connect karke reports generate karo."); return; }
+    const settings = mailSettings[reportId] || DEFAULT_MAIL[reportId];
+    if (!settings.to?.length) { setError("Is report ke Mail Settings mein To email IDs save karo."); openMailSettings(reportId); return; }
+    setError(""); setNotice("Sending report email with formatted HTML table and Excel attachment…");
+    try {
+      const response = await localFetch(`${API}/api/jobs/${encodeURIComponent(job.id)}/send`, {
+        method: "POST", headers: { "X-Processor-Token": token, "Content-Type": "application/json" },
+        body: JSON.stringify({ reportId, to: settings.to, cc: settings.cc, subject: settings.subject, body: settings.body })
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Email send failed.");
+      setNotice(`${data.report} sent successfully to ${data.recipients} recipients.`);
+    } catch (e) { setNotice(""); setError(e.message || "Email send nahi hua."); }
   }
   function showSendNotice(report) {
     setNotice(`${report} email sending integration abhi connect nahi hai. Settings save ho sakti hain; actual sending ke liye mail service integration required hai.`);
@@ -217,9 +232,9 @@ function App() {
     return <article className="report-card">
       <div className="report-head"><div className={`report-icon ${report.color}`}><Icon size={25} /></div><div className="report-heading"><h3>{report.title}</h3><p>{report.description}</p></div><span className={`status-tag ${generated ? "ready" : "waiting"}`}><i />{generated ? "Ready" : "Awaiting processor"}</span></div>
       <div className="report-stats"><div><small>Total Shipments</small><strong>{count != null ? Number(count).toLocaleString("en-IN") : "—"}</strong></div><div className="progress-ring"><b>{generated ? "100%" : "—"}</b><small>{generated ? "Processed" : "Pending"}</small></div></div>
-      <div className="excel-row"><div><FileSpreadsheet size={21} /><span><b>{report.file}</b><small>{generated ? prettySize(job?.outputSize || 0) : "Excel output pending"}</small></span></div><div className="row-actions"><button title="Preview" onClick={() => setPage(report.id)}><Eye size={17} /></button><button title="Download" onClick={() => report.id === "morning" && generated ? downloadWorkbook() : showSendNotice(report.title)}><Download size={17} /></button></div></div>
+      <div className="excel-row"><div><FileSpreadsheet size={21} /><span><b>{report.file}</b><small>{generated ? prettySize(job?.outputSize || 0) : "Excel output pending"}</small></span></div><div className="row-actions"><button title="Preview" onClick={() => setPage(report.id)}><Eye size={17} /></button><button title="Download" onClick={() => generated ? downloadWorkbook(report.id) : setError("Report abhi ready nahi hai.")}><Download size={17} /></button></div></div>
       <div className="recipient-block"><b><Mail size={15} /> Mail Recipients</b><div className="recipient-line"><label>To</label><span>{settings.to.length ? settings.to.join(", ") : "No recipients saved"}</span></div><div className="recipient-line"><label>CC</label><span>{settings.cc.length ? settings.cc.join(", ") : "No CC saved"}</span></div></div>
-      <div className="card-actions"><button className="send-btn" onClick={() => showSendNotice(report.title)}><Send size={16} />Send {report.short} Mail</button><button className="settings-btn" onClick={() => openMailSettings(report.id)}><Settings size={16} />Settings</button></div>
+      <div className="card-actions"><button className="send-btn" onClick={() => sendReportMail(report.id)}><Send size={16} />Send {report.short} Mail</button><button className="settings-btn" onClick={() => openMailSettings(report.id)}><Settings size={16} />Settings</button></div>
     </article>;
   }
   function Dashboard() {
@@ -234,8 +249,8 @@ function App() {
     const settings = mailSettings[report.id] || DEFAULT_MAIL[report.id];
     const generated = Boolean(job?.reportPreviews?.[report.id]);
     return <><div className="page-heading report-page-heading"><div><span className="welcome">REPORT SECTION</span><h1><Icon className={report.color} />{report.title}</h1><p>{report.description}. This section is independent from the other two reports.</p></div><button className="outline-btn" onClick={() => setPage("dashboard")}><LayoutDashboard size={15} />Dashboard</button></div>
-      <div className="detail-grid"><article className="detail-card"><div className="detail-title"><FileSpreadsheet /><div><h2>Excel Report</h2><p>{report.file}</p></div><span className={`status-tag ${generated ? "ready" : "waiting"}`}>{generated ? "Ready" : "Awaiting processor"}</span></div><div className="detail-placeholder">{generated ? <><CheckCircle2 size={28} /><b>Report generated</b><span>Current processor workbook is available for download.</span><button className="primary-btn" onClick={downloadWorkbook}><Download size={16} />Download Excel</button></> : <><Clock3 size={28} /><b>Report output not available yet</b><span>All three report tabs are generated together from the same uploaded CSV. This report is available as a separate formatted preview and as a tab in the Excel workbook.</span></>}</div></article>
-      <article className="detail-card"><div className="detail-title"><Mail /><div><h2>Mail Recipients</h2><p>Saved separately for this report</p></div><button className="settings-btn" onClick={() => openMailSettings(report.id)}><Settings size={15} />Edit</button></div><div className="recipient-detail"><label>TO</label><p>{settings.to.length ? settings.to.join(", ") : "No recipient email IDs saved."}</p><label>CC</label><p>{settings.cc.length ? settings.cc.join(", ") : "No CC email IDs saved."}</p></div><button className="send-btn full" onClick={() => showSendNotice(report.title)}><Send size={16} />Send {report.short} Mail</button></article></div>
+      <div className="detail-grid"><article className="detail-card"><div className="detail-title"><FileSpreadsheet /><div><h2>Excel Report</h2><p>{report.file}</p></div><span className={`status-tag ${generated ? "ready" : "waiting"}`}>{generated ? "Ready" : "Awaiting processor"}</span></div><div className="detail-placeholder">{generated ? <><CheckCircle2 size={28} /><b>Report generated</b><span>Current processor workbook is available for download.</span><button className="primary-btn" onClick={() => downloadWorkbook(report.id)}><Download size={16} />Download Excel</button></> : <><Clock3 size={28} /><b>Report output not available yet</b><span>All three report tabs are generated together from the same uploaded CSV. This report is available as a separate formatted preview and as a tab in the Excel workbook.</span></>}</div></article>
+      <article className="detail-card"><div className="detail-title"><Mail /><div><h2>Mail Recipients</h2><p>Saved separately for this report</p></div><button className="settings-btn" onClick={() => openMailSettings(report.id)}><Settings size={15} />Edit</button></div><div className="recipient-detail"><label>TO</label><p>{settings.to.length ? settings.to.join(", ") : "No recipient email IDs saved."}</p><label>CC</label><p>{settings.cc.length ? settings.cc.join(", ") : "No CC email IDs saved."}</p></div><button className="send-btn full" onClick={() => sendReportMail(report.id)}><Send size={16} />Send {report.short} Mail</button></article></div>
       {generated && <ReportPreview report={report} />}
     </>;
   }
