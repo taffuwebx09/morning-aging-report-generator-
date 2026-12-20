@@ -410,7 +410,7 @@ async function processJob(job) {
     await createWorkbook(job, cleanPath, outputPath, summary);
     const stat = await fs.stat(outputPath);
     update(job, {
-      status: "completed", progress: 100, stage: "Excel workbook ready",
+      status: "completed", progress: 100, stage: "Excel workbook ready", completedAt: Date.now(),
       outputPath, outputSize: stat.size,
       filename: `${job.fileBase}_Aging_Reports.xlsx`
     });
