@@ -133,7 +133,7 @@ function App() {
       const response = await localFetch(`${API}/api/jobs/${encodeURIComponent(job.id)}/ticket`, { method: "POST", headers: { "X-Processor-Token": token, "Content-Type": "application/json" }, body: JSON.stringify({ reportId }) });
       const body = await response.json().catch(() => ({}));
       if (!response.ok || !body.url) throw new Error(body.error || "Download link could not be created.");
-      const anchor = document.createElement("a"); anchor.href = body.url; anchor.download = job.filename || "Morning_Aging_Report.xlsx";
+      const anchor = document.createElement("a"); anchor.href = body.url; anchor.download = body.filename || job.filename || "Aging_Report.xlsx";
       document.body.appendChild(anchor); anchor.click(); anchor.remove();
       setStage("Download started. Local processor terminal open rakho jab tak file complete download na ho.");
     } catch (e) { setError(e.message || "Download start nahi ho saka."); }
