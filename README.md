@@ -1,73 +1,84 @@
-# Morning Aging Report Generator v2.2.1 — Portable Windows Processor
+# PST Reports v2.3.0 — Three Aging Reports & Portable Windows Processor
 
 ## What this release provides
-- Vercel-hosted React/Vite website.
-- A local Windows processor that streams CSV parsing and Excel generation on the user's PC.
-- A one-time Windows setup (`desktop-installer/Setup.bat`) that downloads a portable Node.js LTS runtime and installs processor dependencies.
-- No VS Code and no globally installed Node.js required on end-user PCs.
-- CMD / PowerShell are Windows built-ins; the installer invokes PowerShell automatically.
-- After one-time setup, daily use is a Desktop shortcut.
+- Vercel-hosted React/Vite dashboard with separate Morning Aging, CS Aging, and Security Aging sections.
+- Upload one projection CSV and generate all three reports in one processing run.
+- One combined Excel workbook containing three formatted report tabs plus Processed Data, and three individual XLSX report files for separate downloads/email attachments (additional Processed Data tabs are created when Excel's row limit is reached).
+- Browser previews styled like a professional spreadsheet, with headers, borders, subtotal rows, and grand totals.
+- Report-specific To/CC/subject/body settings saved in the browser.
+- Completed report data and workbook persist on the local Windows PC until the user selects **Clear All Data** or processes a new CSV.
+- A one-time Windows setup installs a portable Node.js runtime and creates a Desktop shortcut.
 
 ## One-time setup on each Windows PC
 1. Download and extract the complete project ZIP.
 2. Double-click `INSTALL_WINDOWS.bat` in the project root (or run `desktop-installer\\Setup.bat`).
-4. Allow the setup to download the current Node.js 26 LTS Windows x64 ZIP from the official nodejs.org distribution and verify its SHA-256 checksum.
-5. Setup installs the portable runtime under `%LOCALAPPDATA%\MorningAging\runtime`, installs processor packages under `%LOCALAPPDATA%\MorningAging\processor`, and creates a Desktop shortcut.
+3. Allow setup to download the current Node.js 26 LTS Windows x64 ZIP from nodejs.org and verify its SHA-256 checksum.
+4. Setup installs the portable runtime under `%LOCALAPPDATA%\\MorningAging\\runtime`, processor files under `%LOCALAPPDATA%\\MorningAging\\processor`, and creates a Desktop shortcut.
 
-Internet is needed during first setup to download Node.js and npm dependencies. Node.js is not installed globally and does not need to be installed by the user.
+Internet is needed during first setup to download Node.js and npm dependencies. Node.js is not installed globally and VS Code is not required.
 
 ## Daily use
-1. Double-click the Desktop shortcut `Start Morning Aging Processor`.
-2. A CMD window opens and prints the local processor key. Keep this window open.
-3. Open your Vercel website.
-4. Paste the key once and click Connect Processor. Browser Local Network / Loopback permission may appear; allow it for your site.
-5. Upload CSV, process, and download the one Excel workbook.
-6. Close the CMD window only after download finishes.
+1. Double-click **Start Morning Aging Processor** on the Desktop.
+2. Keep the CMD window open. It displays the local processor key.
+3. Open the Vercel website and connect the processor. Paste the key once; it is saved for this PC.
+4. Upload one projection CSV and click **Process CSV**.
+5. Morning Aging, CS Aging, and Security Aging reports are generated together.
+6. Open any report section to inspect its spreadsheet-style preview and download the workbook.
+7. Use each report's own To/CC settings. Email sending is not connected in this release.
+8. Keep the CMD window running while using the dashboard and downloading the workbook.
 
-The key is saved in the user's profile in `.morning-aging-report-processor/token` and remains stable for this PC. Do not share the key.
+## Email setup (one-time per Windows PC)\n1. Configure an SMTP account that is permitted to send mail. For Gmail, use a Google App Password if the Workspace account allows it; ordinary account passwords are not supported.\n2. Copy `local-processor\\mail-config.example.json` to `%USERPROFILE%\\.morning-aging-report-processor\\mail-config.json` (create the folder if needed).\n3. Fill in `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `MAIL_FROM`. Never commit the real config or share the App Password.\n4. Restart the Desktop processor shortcut. The Send buttons will send each report's formatted HTML table in the email body and attach that report's own formatted XLSX file.\n\nThe app stores SMTP credentials only in the local Windows user profile. If your company Google Workspace blocks SMTP/App Password access, an administrator-approved Gmail OAuth/API integration will be needed instead.\n\n## Data retention
+- The processor stores the generated workbook and report metadata under the Windows user's `%USERPROFILE%\\.morning-aging-report-processor\\data` directory.
+- Refreshing the website, navigating between sections, closing the browser, or reopening it does not clear completed reports.
+- Clicking **Clear All Data** deletes the saved workbook and report metadata.
+- Processing a new CSV replaces the previous generated report set after a confirmation prompt.
+- The source CSV and intermediate cleaned CSV are removed after processing; the combined workbook, three individual report workbooks, and compact report summaries remain.
+- The local processor must be running to reconnect to the saved local reports and download the workbook.
+
+## CSV requirements and report logic
+Required CSV headers:
+- `waybill_number`
+- `sr`
+- `center_aging_bucket`
+- `client`
+
+The `remark` column is recommended; if missing, it is added.
+
+- Waybill values are cleaned of commas, backticks, and apostrophes without numeric conversion.
+- Morning Aging: existing remark/SR aging summary, preserving the existing report layout and category ordering.
+- CS Aging: rows classified with `remark = CS`, grouped by `client`, with `Count of waybill_number` and Grand Total.
+- Security Aging: rows classified with `remark = Security`, grouped by `sr`, counted across `0 days` through `>5 days`, with Security subtotal and Grand Total.
+- Security SR labels are dynamic; new SR values are included automatically.
+- Counts are row counts of non-empty waybills, not distinct AWB counts. Rows with blank or unrecognized aging buckets are excluded from aging totals and included in processing warnings.
+
+## Workbook sheets
+1. **Morning Aging Report**
+2. **CS Aging Report**
+3. **Security Aging Report**
+4. **Processed Data**
+5. **Processed Data 2**, etc. only if the Excel worksheet row limit is exceeded.
+
+## Performance and limitations
+CSV parsing is streamed on the local Node processor. ExcelJS Streaming WorkbookWriter writes the workbook to disk instead of creating a large browser Blob. Performance depends on CPU, RAM, disk space, CSV width/size, and browser download behaviour. Test with the largest operational projection before relying on a production run.
+
+## Security and privacy
+- Processor binds only to `127.0.0.1`.
+- Local API endpoints require a random processor key stored in the Windows user profile.
+- CSV data is processed on the user's own PC; Vercel hosts the frontend only.
+- Browser Local Network / Loopback permission may be required for the HTTPS website to access the local processor.
+- Do not share the local processor key.
 
 ## Local website development
-The root project is the Vercel frontend:
 ```powershell
 npm install
 npm run dev
-```
-Build:
-```powershell
 npm run build
 ```
+
 Vercel settings:
 - Framework: Vite
 - Build command: `npm run build`
 - Output directory: `dist`
 - Root directory: `./`
 
-The desktop installer is separate and is not required for Vercel build.
-
-## CSV / report behaviour
-Required CSV headers: `waybill_number`, `sr`, `center_aging_bucket`. `remark` is recommended; if missing it is added.
-- Removes comma, backtick and apostrophe from waybill numbers without numeric conversion.
-- Added to Bag / Re-attempt at RCN => OPS
-- On hold. Finance embargo / On Hold. Recipient unable to Accept Delivery / Seller/CWH permanently closed / Brand box => CS
-- Package Missing in Audit / Short Bag / Short Shipment / Under security investigation / Barcode/QR mismatch => Security
-- Other existing remarks and SR values are preserved; Ops/OPS/CS/Security group labels are normalized.
-- One XLSX workbook: Morning Aging Report first, Processed Data second; additional Processed Data sheets are created if the Excel worksheet row limit is reached.
-- Counts are row counts of non-empty waybills with recognized aging buckets, not distinct AWB counts.
-
-## Performance / limitations
-CSV parsing is streaming on the local Node processor. Cleaned source rows are written to disk, aggregation stores grouped counters, and ExcelJS Streaming WorkbookWriter commits data rows to disk-backed XLSX output. This substantially reduces browser RAM use and avoids a giant browser Blob. Performance still depends on CPU, RAM, disk space, CSV width/size and browser download behaviour. Benchmark your largest operational file.
-
-## Security / privacy
-- Processor binds only to `127.0.0.1`.
-- API endpoints require a random local key.
-- Uploaded CSV and intermediate files are written to the same PC's temporary folder; source/intermediate files are removed after processing. Completed workbooks expire after approximately 30 minutes.
-- Vercel hosts the frontend only; the CSV file is sent to the user's own PC via localhost, not to Vercel.
-- Browser permission may be required for an HTTPS site to access the local processor.
-
-
-## Chrome / Edge Local Network permission
-When connecting from the Vercel HTTPS site to the local processor, click the Connect Processor button first. Chrome or Edge may ask for Local Network / Loopback access; allow it for the site. The UI sends local API fetch requests with the `loopback` target address-space hint. The processor binds only to `127.0.0.1`.
-
-
-## Processed Data sheet fix (v2.2.1)
-The processor now writes the cleaned CSV's column header row before writing source records. The XLSX second-pass parser therefore reads the actual header row and emits every processed source record with its values. Before committing the workbook, it checks that the number of Processed Data rows written exactly matches the number of CSV data rows parsed. A mismatch fails the job instead of producing a misleading empty Processed Data worksheet.
+The desktop installer is separate and is not required for the Vercel frontend build.

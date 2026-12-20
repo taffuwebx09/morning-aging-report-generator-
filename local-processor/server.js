@@ -7,6 +7,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
+import nodemailer from "nodemailer";
 import { once } from "node:events";
 import { finished } from "node:stream/promises";
 
@@ -15,10 +16,12 @@ const PORT = Number(process.env.PROCESSOR_PORT || 47831);
 const MAX_UPLOAD_BYTES = Number(process.env.MAX_UPLOAD_BYTES || 5 * 1024 ** 3);
 const MAX_DATA_ROWS = 1_048_575;
 const RETENTION_MS = 30 * 60 * 1000;
-const ROOT = path.join(os.tmpdir(), "morning-aging-report-processor");
+const ROOT = path.join(os.homedir(), ".morning-aging-report-processor", "data");
 const UPLOADS = path.join(ROOT, "uploads");
+const ACTIVE_STATE = path.join(ROOT, "active-job.json");
 const CREDENTIAL_DIR = path.join(os.homedir(), ".morning-aging-report-processor");
 const TOKEN_FILE = path.join(CREDENTIAL_DIR, "token");
+const MAIL_CONFIG_FILE = path.join(CREDENTIAL_DIR, "mail-config.json");
 
 const AGING = ["0 days", "1 days", "2 days", "3 days", "4 days", "5 days", ">5 days"];
 const PRIMARY = ["OPS", "CS", "Security"];
@@ -51,13 +54,14 @@ function cors(req, res, next) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
   }
-  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET,POST,DELETE,OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Processor-Token");
   res.setHeader("Access-Control-Max-Age", "600");
   if (req.method === "OPTIONS") return res.status(204).end();
   next();
 }
 app.use(cors);
+app.use(express.json({ limit: "1mb" }));
 
 function safeEqual(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
@@ -118,9 +122,10 @@ function update(job, patch) { Object.assign(job, patch, { updatedAt: Date.now() 
 
 async function parseCsvAndAggregate(job, inputPath, cleanedPath) {
   let headers;
-  let waybillHeader, srHeader, agingHeader, remarkHeader;
+  let waybillHeader, srHeader, agingHeader, remarkHeader, clientHeader;
   let rows = 0, counted = 0, blankWaybills = 0, unmappedAging = 0;
   const groups = new Map();
+  const csClients = new Map();
   const bucketTotals = { OPS: 0, CS: 0, Security: 0 };
   const output = createWriteStream(cleanedPath, { encoding: "utf8" });
   // The cleaned intermediate CSV MUST start with its header row.
@@ -142,7 +147,7 @@ async function parseCsvAndAggregate(job, inputPath, cleanedPath) {
       }
       headers = [...normalized];
       const map = new Map(headers.map(h => [key(h), h]));
-      const missing = ["waybill_number", "sr", "center_aging_bucket"].filter(h => !map.has(h));
+      const missing = ["waybill_number", "sr", "center_aging_bucket", "client"].filter(h => !map.has(h));
       if (missing.length) {
         const e = new Error(`Missing required CSV column(s): ${missing.join(", ")}.`);
         e.code = "MISSING_COLUMNS";
@@ -152,6 +157,7 @@ async function parseCsvAndAggregate(job, inputPath, cleanedPath) {
       srHeader = map.get("sr");
       agingHeader = map.get("center_aging_bucket");
       remarkHeader = map.get("remark");
+      clientHeader = map.get("client");
       if (!remarkHeader) {
         remarkHeader = "remark";
         headers.push("remark");
@@ -189,6 +195,10 @@ async function parseCsvAndAggregate(job, inputPath, cleanedPath) {
       const sr = norm(record[srHeader]);
       const remark = classify(sr, record[remarkHeader]);
       record[remarkHeader] = remark;
+      if (remark === "CS" && waybill) {
+        const client = norm(record[clientHeader]) || "(Blank client)";
+        csClients.set(client, (csClients.get(client) || 0) + 1);
+      }
 
       if (!waybill) {
         blankWaybills += 1;
@@ -255,7 +265,21 @@ async function parseCsvAndAggregate(job, inputPath, cleanedPath) {
   if (unmappedAging) warnings.push(`${unmappedAging.toLocaleString("en-IN")} waybills have blank or unrecognized center_aging_bucket; excluded from aging totals.`);
   if (blankWaybills) warnings.push(`${blankWaybills.toLocaleString("en-IN")} rows have empty waybill_number and were not counted.`);
   if (others.length) warnings.push(`Other existing remark groups were preserved: ${others.slice(0, 10).join(", ")}${others.length > 10 ? "…" : ""}.`);
-  return { headers, rows, counted, blankWaybills, unmappedAging, bucketTotals, reportRows, warnings };
+  const csRows = [...csClients.entries()].map(([client, count]) => ({ client, count }))
+    .sort((a, b) => b.count - a.count || a.client.localeCompare(b.client, undefined, { sensitivity: "base" }));
+  const csGrandTotal = csRows.reduce((sum, item) => sum + item.count, 0);
+  const securityGroups = groups.get("Security") || new Map();
+  const securityRows = [];
+  const securitySubtotal = { remark: "Security", sr: "", counts: Object.fromEntries(AGING.map(a => [a, 0])), total: 0, isSubtotal: true };
+  const securityDetails = [...securityGroups.values()].sort((a,b) => a.sr.localeCompare(b.sr, undefined, { numeric: true, sensitivity: "base" }));
+  for (const item of securityDetails) {
+    securityRows.push({ ...item, remark: "" });
+    for (const bucket of AGING) securitySubtotal.counts[bucket] += item.counts[bucket];
+    securitySubtotal.total += item.total;
+  }
+  const securityGrand = { remark: "Grand Total", sr: "", counts: { ...securitySubtotal.counts }, total: securitySubtotal.total, isGrand: true };
+  securityRows.unshift(securitySubtotal); securityRows.push(securityGrand);
+  return { headers, rows, counted, blankWaybills, unmappedAging, bucketTotals, reportRows, csRows, csGrandTotal, securityRows, warnings };
 }
 
 function formatHeader(row) {
@@ -305,6 +329,18 @@ async function createWorkbook(job, cleanedPath, outputPath, summary) {
   }
   report.commit();
 
+  const cs = workbook.addWorksheet("CS Aging Report", { views: [{ state: "frozen", ySplit: 1 }] });
+  cs.columns = [{ width: 52 }, { width: 22 }];
+  const csHeader = cs.addRow(["client", "Count of waybill_number"]); formatHeader(csHeader); csHeader.commit();
+  for (const item of summary.csRows) { const row = cs.addRow([item.client, item.count]); row.getCell(2).numFmt = "#,##0"; row.eachCell({ includeEmpty: true }, cell => { cell.alignment = { vertical: "middle", horizontal: "center" }; cell.border = { bottom: { style: "hair", color: { argb: "FFD5DDE8" } } }; }); row.commit(); }
+  const csTotal = cs.addRow(["Grand Total", summary.csGrandTotal]); formatTotal(csTotal, true); csTotal.commit(); cs.commit();
+
+  const security = workbook.addWorksheet("Security Aging Report", { views: [{ state: "frozen", xSplit: 2, ySplit: 1 }] });
+  security.columns = [{ width: 16 }, { width: 48 }, ...AGING.map(() => ({ width: 12 })), { width: 15 }];
+  const secHeader = security.addRow(["remark", "sr", ...AGING, "Grand Total"]); formatHeader(secHeader); secHeader.commit();
+  for (const item of summary.securityRows) { const row = security.addRow([item.remark, item.sr, ...AGING.map(a => item.counts[a] || null), item.total || null]); if (item.isSubtotal || item.isGrand) formatTotal(row, Boolean(item.isGrand)); row.eachCell({ includeEmpty: true }, (cell, col) => { cell.alignment = { horizontal: col >= 3 ? "right" : "left", vertical: "middle" }; if (col >= 3) cell.numFmt = "#,##0"; }); row.commit(); }
+  security.commit();
+
   let sheetNo = 1, countInSheet = 0, exportedRows = 0, dataSheet;
   const makeDataSheet = () => {
     const name = sheetNo === 1 ? "Processed Data" : `Processed Data ${sheetNo}`;
@@ -341,6 +377,42 @@ async function createWorkbook(job, cleanedPath, outputPath, summary) {
   update(job, { exportedRows, dataSheets: sheetNo });
 }
 
+
+async function createSeparateReportFiles(job, summary) {
+  const reportPaths = {};
+  const reports = [
+    { id: "morning", name: "Morning_Aging_Report.xlsx", title: "Morning Aging Report", headers: ["remark", "sr", ...AGING, "Grand Total"], rows: summary.reportRows },
+    { id: "cs", name: "CS_Aging_Report.xlsx", title: "CS Aging Report", headers: ["client", "Count of waybill_number"], rows: [...summary.csRows, { client: "Grand Total", count: summary.csGrandTotal, isGrand: true }] },
+    { id: "security", name: "Security_Aging_Report.xlsx", title: "Security Aging Report", headers: ["remark", "sr", ...AGING, "Grand Total"], rows: summary.securityRows }
+  ];
+  for (const report of reports) {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = "PST Reports";
+    const sheet = workbook.addWorksheet(report.title);
+    sheet.columns = report.id === "cs"
+      ? [{ width: 52 }, { width: 24 }]
+      : [{ width: 16 }, { width: 48 }, ...AGING.map(() => ({ width: 12 })), { width: 15 }];
+    const header = sheet.addRow(report.headers);
+    formatHeader(header);
+    for (const item of report.rows) {
+      let values;
+      if (report.id === "cs") values = [item.client, item.count];
+      else values = [item.remark, item.sr, ...AGING.map(a => item.counts[a] || null), item.total || null];
+      const row = sheet.addRow(values);
+      if (item.isSubtotal || item.isGrand) formatTotal(row, Boolean(item.isGrand));
+      row.eachCell({ includeEmpty: true }, (cell, col) => {
+        cell.alignment = { horizontal: report.id === "cs" ? "center" : (col >= 3 ? "right" : "left"), vertical: "middle" };
+        if (report.id === "cs" ? col === 2 : col >= 3) cell.numFmt = "#,##0";
+      });
+    }
+    sheet.views = [{ state: "frozen", ySplit: 1, ...(report.id !== "cs" ? { xSplit: 2 } : {}) }];
+    const filePath = path.join(job.dir, report.name);
+    await workbook.xlsx.writeFile(filePath);
+    reportPaths[report.id] = filePath;
+  }
+  return reportPaths;
+}
+
 async function cleanupJob(id, delay = RETENTION_MS) {
   const old = cleanupTimers.get(id);
   if (old) clearTimeout(old);
@@ -369,16 +441,20 @@ async function processJob(job) {
       unmappedAging: summary.unmappedAging,
       bucketTotals: summary.bucketTotals,
       warnings: summary.warnings,
-      reportPreview: summary.reportRows.slice(0, 18)
+      reportPreview: summary.reportRows,
+      reportPreviews: { morning: summary.reportRows, cs: summary.csRows, security: summary.securityRows },
+      csGrandTotal: summary.csGrandTotal,
+      securityTotal: summary.securityRows.find(row => row.isGrand)?.total || 0
     });
     await createWorkbook(job, cleanPath, outputPath, summary);
+    const reportPaths = await createSeparateReportFiles(job, summary);
     const stat = await fs.stat(outputPath);
     update(job, {
-      status: "completed", progress: 100, stage: "Excel workbook ready",
-      outputPath, outputSize: stat.size,
-      filename: `${job.fileBase}_Morning_Aging_Report.xlsx`
+      status: "completed", progress: 100, stage: "Excel workbook ready", completedAt: Date.now(),
+      outputPath, reportPaths, outputSize: stat.size,
+      filename: `${job.fileBase}_Aging_Reports.xlsx`
     });
-    cleanupJob(job.id);
+    await fs.writeFile(ACTIVE_STATE, JSON.stringify({ ...job, inputPath: undefined }), "utf8");
   } catch (e) {
     console.error(`[job ${job.id}]`, e);
     update(job, { status: "error", stage: "Processing failed", error: e.message || "Unknown processor error." });
@@ -390,7 +466,12 @@ async function processJob(job) {
 }
 
 await fs.mkdir(UPLOADS, { recursive: true });
+await fs.mkdir(ROOT, { recursive: true });
 await fs.mkdir(CREDENTIAL_DIR, { recursive: true });
+try {
+  const mailConfig = JSON.parse(await fs.readFile(MAIL_CONFIG_FILE, "utf8"));
+  for (const [key, value] of Object.entries(mailConfig)) if (value && !process.env[key]) process.env[key] = String(value);
+} catch {}
 try {
   processorToken = (await fs.readFile(TOKEN_FILE, "utf8")).trim();
 } catch {
@@ -406,8 +487,29 @@ const upload = multer({
   limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 }
 });
 
-app.get("/api/health", (_req, res) => res.json({ ok: true, version: "2.2.1" }));
+app.get("/api/health", (_req, res) => res.json({ ok: true, version: "2.3.0" }));
 app.get("/api/verify", auth, (_req, res) => res.json({ ok: true }));
+
+app.delete("/api/data", auth, async (_req, res) => {
+  for (const timer of cleanupTimers.values()) clearTimeout(timer);
+  cleanupTimers.clear(); tickets.clear(); jobs.clear();
+  await fs.rm(ACTIVE_STATE, { force: true }).catch(() => {});
+  const entries = await fs.readdir(ROOT, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) if (entry.isDirectory() && entry.name !== "uploads") await fs.rm(path.join(ROOT, entry.name), { recursive: true, force: true }).catch(() => {});
+  res.json({ ok: true, cleared: true });
+});
+
+app.get("/api/state", auth, async (_req, res) => {
+  try {
+    const saved = JSON.parse(await fs.readFile(ACTIVE_STATE, "utf8"));
+    if (saved?.id && saved?.outputPath && await fs.stat(saved.outputPath).then(() => true).catch(() => false)) {
+      jobs.set(saved.id, saved);
+      const { id, status, progress, stage, originalName, uploadSize, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt } = saved;
+      return res.json({ id, status, progress, stage, originalName, uploadSize, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt });
+    }
+  } catch {}
+  res.json({ job: null });
+});
 
 app.post("/api/jobs", auth, upload.single("file"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "CSV file receive nahi hui." });
@@ -415,6 +517,11 @@ app.post("/api/jobs", auth, upload.single("file"), async (req, res) => {
     await fs.rm(req.file.path, { force: true });
     return res.status(400).json({ error: "Only CSV projection files supported hain." });
   }
+  for (const timer of cleanupTimers.values()) clearTimeout(timer);
+  cleanupTimers.clear(); tickets.clear(); jobs.clear();
+  await fs.rm(ACTIVE_STATE, { force: true }).catch(() => {});
+  const oldDirs = await fs.readdir(ROOT, { withFileTypes: true }).catch(() => []);
+  for (const entry of oldDirs) if (entry.isDirectory() && entry.name !== "uploads") await fs.rm(path.join(ROOT, entry.name), { recursive: true, force: true }).catch(() => {});
   const id = crypto.randomUUID();
   const dir = path.join(ROOT, id);
   try {
@@ -422,7 +529,7 @@ app.post("/api/jobs", auth, upload.single("file"), async (req, res) => {
     const inputPath = path.join(dir, "input.csv");
     await fs.rename(req.file.path, inputPath);
     const job = {
-      id, dir, inputPath, originalName: req.file.originalname,
+      id, dir, inputPath, originalName: req.file.originalname, uploadSize: req.file.size,
       fileBase: safeFileBase(req.file.originalname), status: "queued",
       progress: 0, stage: "Queued", rowsProcessed: 0,
       createdAt: Date.now(), updatedAt: Date.now()
@@ -439,16 +546,67 @@ app.post("/api/jobs", auth, upload.single("file"), async (req, res) => {
 app.get("/api/jobs/:id", auth, (req, res) => {
   const j = jobs.get(req.params.id);
   if (!j) return res.status(404).json({ error: "Job expire ho gaya ya exist nahi karta." });
-  const { id, status, progress, stage, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, outputSize, filename, exportedRows, dataSheets, error } = j;
-  res.json({ id, status, progress, stage, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, outputSize, filename, exportedRows, dataSheets, error });
+  const { id, status, progress, stage, originalName, uploadSize, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt, error } = j;
+  res.json({ id, status, progress, stage, originalName, uploadSize, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt, error });
 });
 
 app.post("/api/jobs/:id/ticket", auth, (req, res) => {
   const j = jobs.get(req.params.id);
   if (!j || j.status !== "completed" || !j.outputPath) return res.status(409).json({ error: "Workbook abhi ready nahi hai." });
+  const reportId = String(req.body?.reportId || "all");
+  const filePath = reportId === "all" ? j.outputPath : j.reportPaths?.[reportId];
+  if (!filePath || !["all", "morning", "cs", "security"].includes(reportId)) return res.status(404).json({ error: "Requested report file nahi mili." });
+  const filename = reportId === "all" ? j.filename : path.basename(filePath);
   const ticket = crypto.randomBytes(24).toString("hex");
-  tickets.set(ticket, { jobId: j.id, expiresAt: Date.now() + 60_000 });
-  res.json({ url: `http://${HOST}:${PORT}/api/jobs/${j.id}/download?ticket=${ticket}` });
+  tickets.set(ticket, { jobId: j.id, filePath, filename, expiresAt: Date.now() + 60_000 });
+  res.json({ url: `http://${HOST}:${PORT}/api/jobs/${j.id}/download?ticket=${ticket}`, filename });
+});
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+}
+function reportEmailTable(reportId, rows, job) {
+  const th = "border:1px solid #9eabc0;background:#dce7f6;padding:7px 9px;font-weight:700;text-align:center;";
+  const td = "border:1px solid #cbd3df;padding:6px 9px;text-align:center;";
+  if (reportId === "cs") {
+    const body = rows.map(r => `<tr><td style="${td}">${escapeHtml(r.client)}</td><td style="${td}">${Number(r.count || 0).toLocaleString("en-IN")}</td></tr>`).join("");
+    return `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:13px;min-width:420px"><thead><tr><th style="${th}">client</th><th style="${th}">Count of waybill_number</th></tr></thead><tbody>${body}<tr><td style="${th}">Grand Total</td><td style="${th}">${Number(job.csGrandTotal || 0).toLocaleString("en-IN")}</td></tr></tbody></table>`;
+  }
+  const headers = ["remark", "sr", ...AGING, "Grand Total"];
+  const head = headers.map(h => `<th style="${th}">${escapeHtml(h)}</th>`).join("");
+  const body = rows.map(r => {
+    const style = r.isGrand ? "background:#bbd5f2;font-weight:700;" : r.isSubtotal ? "background:#dceaf8;font-weight:700;" : "";
+    const cells = [r.remark, r.sr, ...AGING.map(a => r.counts?.[a] ? Number(r.counts[a]).toLocaleString("en-IN") : ""), r.total ? Number(r.total).toLocaleString("en-IN") : ""];
+    return `<tr>${cells.map(v => `<td style="${td}${style}">${escapeHtml(v)}</td>`).join("")}</tr>`;
+  }).join("");
+  return `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+app.post("/api/jobs/:id/send", auth, async (req, res) => {
+  const job = jobs.get(req.params.id);
+  if (!job || job.status !== "completed") return res.status(409).json({ error: "Reports abhi ready nahi hain." });
+  const reportId = String(req.body?.reportId || "");
+  if (!["morning", "cs", "security"].includes(reportId)) return res.status(400).json({ error: "Invalid report section." });
+  const reportNames = { morning: "Morning Aging Report", cs: "CS Aging Report", security: "Security Aging Report" };
+  const reportRows = job.reportPreviews?.[reportId];
+  const attachmentPath = job.reportPaths?.[reportId];
+  if (!Array.isArray(reportRows) || !attachmentPath || !(await fs.stat(attachmentPath).then(() => true).catch(() => false))) return res.status(404).json({ error: "Selected report attachment nahi mili." });
+  const split = value => (Array.isArray(value) ? value : String(value || "").split(/[;,\n]/)).map(v => String(v).trim()).filter(Boolean);
+  const to = split(req.body?.to), cc = split(req.body?.cc);
+  const validEmail = value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  if (!to.length || [...to, ...cc].some(v => !validEmail(v))) return res.status(400).json({ error: "Valid To aur CC email addresses enter karo. To mein kam se kam ek email required hai." });
+  const { SMTP_HOST, SMTP_PORT = "587", SMTP_SECURE = "false", SMTP_USER, SMTP_PASS, MAIL_FROM } = process.env;
+  if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) return res.status(503).json({ error: "Email sending setup pending hai. Local processor mein SMTP_HOST, SMTP_USER aur SMTP_PASS configure karna hoga." });
+  const subject = String(req.body?.subject || reportNames[reportId]).replace(/\{\{DATE\}\}/g, new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" }));
+  const bodyText = String(req.body?.body || "Please find the report below.").replace(/\{\{DATE\}\}/g, new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" }));
+  const html = `<div style="font-family:Arial,sans-serif;color:#222;font-size:14px;line-height:1.55">${escapeHtml(bodyText).replace(/\r?\n/g, "<br>")}<br><br>${reportEmailTable(reportId, reportRows, job)}</div>`;
+  try {
+    const transporter = nodemailer.createTransport({ host: SMTP_HOST, port: Number(SMTP_PORT), secure: String(SMTP_SECURE).toLowerCase() === "true", auth: { user: SMTP_USER, pass: SMTP_PASS } });
+    const info = await transporter.sendMail({ from: MAIL_FROM || SMTP_USER, to, cc, subject, text: bodyText, html, attachments: [{ filename: path.basename(attachmentPath), path: attachmentPath, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }] });
+    res.json({ ok: true, messageId: info.messageId, report: reportNames[reportId], recipients: to.length + cc.length });
+  } catch (error) {
+    console.error("Mail send failed:", error);
+    res.status(502).json({ error: `Email send nahi hua: ${error.message || "SMTP error"}` });
+  }
 });
 
 app.get("/api/jobs/:id/download", async (req, res) => {
@@ -457,13 +615,13 @@ app.get("/api/jobs/:id/download", async (req, res) => {
   if (!entry || entry.jobId !== req.params.id || entry.expiresAt < Date.now()) return res.status(401).send("Download link expire ho gaya. Website se dobara Download click karo.");
   tickets.delete(ticket);
   const job = jobs.get(req.params.id);
-  if (!job?.outputPath) return res.status(404).send("Workbook nahi mili. CSV dobara process karo.");
+  if (!job || !entry.filePath) return res.status(404).send("Workbook nahi mili. CSV dobara process karo.");
   try {
-    const stat = await fs.stat(job.outputPath);
+    const stat = await fs.stat(entry.filePath);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     res.setHeader("Content-Length", stat.size);
-    res.setHeader("Content-Disposition", `attachment; filename="${job.filename}"`);
-    const stream = createReadStream(job.outputPath);
+    res.setHeader("Content-Disposition", `attachment; filename="${entry.filename}"`);
+    const stream = createReadStream(entry.filePath);
     stream.on("error", e => {
       console.error("Download stream error:", e);
       if (!res.headersSent) res.status(500);
@@ -484,7 +642,7 @@ app.use((error, _req, res, _next) => {
 });
 
 app.listen(PORT, HOST, () => {
-  console.log("\nMorning Aging Local Processor v2.1 is running.");
+  console.log("\nPST Reports Local Processor v2.3.0 is running.");
   console.log(`Local API: http://${HOST}:${PORT}`);
   console.log("Copy this local processor key into the Vercel website:");
   console.log(`\n${processorToken}\n`);
