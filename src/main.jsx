@@ -82,7 +82,7 @@ function App() {
         setConnected(true);
         const response = await localFetch(`${API}/api/state`, { headers: { "X-Processor-Token": savedToken }, cache: "no-store" });
         const data = await response.json().catch(() => ({}));
-        if (!cancelled && data?.id) { setJob(data); setStatus("done"); setProgress(100); setStage("Saved reports restored"); }
+        if (!cancelled && data?.id) { setJob(data); if (data.reportDesigns) setReportDesigns(prev => ({...prev, ...data.reportDesigns})); setStatus("done"); setProgress(100); setStage("Saved reports restored"); }
       } catch {}
     })();
     return () => { cancelled = true; };
@@ -100,7 +100,7 @@ function App() {
       if (!response.ok) throw new Error(body.error || "Local processor key incorrect hai.");
       localStorage.setItem(TOKEN_KEY, key); setToken(key); setConnected(true);
       const saved = await localFetch(`${API}/api/state`, { headers: { "X-Processor-Token": key }, cache: "no-store" }).then(r => r.json()).catch(() => ({}));
-      if (saved?.id) { setJob(saved); setStatus("done"); setProgress(100); setStage("Saved reports restored"); }
+      if (saved?.id) { setJob(saved); if (saved.reportDesigns) setReportDesigns(prev => ({...prev, ...saved.reportDesigns})); setStatus("done"); setProgress(100); setStage("Saved reports restored"); }
     } catch (e) {
       const message = e?.message || "";
       setError(message.includes("Failed to fetch") ? "Processor connect nahi hua. `npm run processor` terminal mein running rakho. Browser Local Network / Loopback permission maange toh Allow karo." : message);
