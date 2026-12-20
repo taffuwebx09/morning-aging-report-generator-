@@ -282,6 +282,49 @@ async function parseCsvAndAggregate(job, inputPath, cleanedPath) {
   return { headers, rows, counted, blankWaybills, unmappedAging, bucketTotals, reportRows, csRows, csGrandTotal, securityRows, warnings };
 }
 
+
+const DEFAULT_REPORT_DESIGN = { headerBg:"#dce7f6", headerText:"#203b61", borderColor:"#a9bad2", borderWidth:1, fontSize:12, cellPadding:7, subtotalBg:"#dceaf8", grandBg:"#bbd5f2", fontFamily:"Arial", alignment:"center" };
+function normalizeReportDesign(input = {}) {
+  const color = (value, fallback) => /^#[0-9a-f]{6}$/i.test(String(value || "")) ? String(value) : fallback;
+  const number = (value, fallback, min, max) => Math.min(max, Math.max(min, Number.isFinite(Number(value)) ? Number(value) : fallback));
+  const font = ["Arial","Calibri","Georgia","Tahoma","Verdana"].includes(input.fontFamily) ? input.fontFamily : DEFAULT_REPORT_DESIGN.fontFamily;
+  const alignment = ["left","center","right"].includes(input.alignment) ? input.alignment : "center";
+  return {
+    headerBg:color(input.headerBg,DEFAULT_REPORT_DESIGN.headerBg), headerText:color(input.headerText,DEFAULT_REPORT_DESIGN.headerText),
+    borderColor:color(input.borderColor,DEFAULT_REPORT_DESIGN.borderColor), borderWidth:number(input.borderWidth,1,0,3),
+    fontSize:number(input.fontSize,12,9,16), cellPadding:number(input.cellPadding,7,3,13),
+    subtotalBg:color(input.subtotalBg,DEFAULT_REPORT_DESIGN.subtotalBg), grandBg:color(input.grandBg,DEFAULT_REPORT_DESIGN.grandBg),
+    fontFamily:font, alignment
+  };
+}
+function argb(hex) { return `FF${String(hex).replace("#","").toUpperCase()}`; }
+async function applyReportDesign(filePath, input) {
+  const d = normalizeReportDesign(input);
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.readFile(filePath);
+  const sheet = workbook.worksheets[0];
+  if (!sheet) throw new Error("Report worksheet missing.");
+  sheet.eachRow({ includeEmpty:true }, (row, rowNo) => {
+    const first = String(row.getCell(1).value ?? "").trim();
+    const isGrand = first.toLowerCase() === "grand total";
+    const isSubtotal = !isGrand && ["OPS","CS","Security"].includes(first);
+    row.height = rowNo === 1 ? Math.max(22, d.cellPadding * 2 + 8) : Math.max(18, d.cellPadding * 2 + 5);
+    row.eachCell({ includeEmpty:true }, cell => {
+      const fill = rowNo === 1 ? d.headerBg : isGrand ? d.grandBg : isSubtotal ? d.subtotalBg : null;
+      cell.font = { name:d.fontFamily, size:d.fontSize, bold:rowNo === 1 || isGrand || isSubtotal, color:{argb:argb(rowNo === 1 ? d.headerText : "#263246")} };
+      if (fill) cell.fill = { type:"pattern", pattern:"solid", fgColor:{argb:argb(fill)} };
+      cell.alignment = { vertical:"middle", horizontal:rowNo === 1 ? "center" : (sheet.columnCount === 2 ? d.alignment : (cell.col >= 3 ? "right" : "left")), wrapText:false };
+      if (d.borderWidth === 0) cell.border = {};
+      else {
+        const style = d.borderWidth === 1 ? "thin" : d.borderWidth === 2 ? "medium" : "thick";
+        cell.border = { top:{style,color:{argb:argb(d.borderColor)}}, bottom:{style,color:{argb:argb(d.borderColor)}}, left:{style,color:{argb:argb(d.borderColor)}}, right:{style,color:{argb:argb(d.borderColor)}} };
+      }
+    });
+  });
+  await workbook.xlsx.writeFile(filePath);
+  return d;
+}
+
 function formatHeader(row) {
   row.height = 24;
   row.eachCell(cell => {
@@ -504,8 +547,8 @@ app.get("/api/state", auth, async (_req, res) => {
     const saved = JSON.parse(await fs.readFile(ACTIVE_STATE, "utf8"));
     if (saved?.id && saved?.outputPath && await fs.stat(saved.outputPath).then(() => true).catch(() => false)) {
       jobs.set(saved.id, saved);
-      const { id, status, progress, stage, originalName, uploadSize, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt } = saved;
-      return res.json({ id, status, progress, stage, originalName, uploadSize, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt });
+      const { id, status, progress, stage, originalName, uploadSize, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, reportDesigns, outputSize, filename, exportedRows, dataSheets, completedAt } = saved;
+      return res.json({ id, status, progress, stage, originalName, uploadSize, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, reportDesigns, outputSize, filename, exportedRows, dataSheets, completedAt });
     }
   } catch {}
   res.json({ job: null });
@@ -546,8 +589,8 @@ app.post("/api/jobs", auth, upload.single("file"), async (req, res) => {
 app.get("/api/jobs/:id", auth, (req, res) => {
   const j = jobs.get(req.params.id);
   if (!j) return res.status(404).json({ error: "Job expire ho gaya ya exist nahi karta." });
-  const { id, status, progress, stage, originalName, uploadSize, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt, error } = j;
-  res.json({ id, status, progress, stage, originalName, uploadSize, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt, error });
+  const { id, status, progress, stage, originalName, uploadSize, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, reportDesigns, outputSize, filename, exportedRows, dataSheets, completedAt, error } = j;
+  res.json({ id, status, progress, stage, originalName, uploadSize, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, reportDesigns, outputSize, filename, exportedRows, dataSheets, completedAt, error });
 });
 
 app.post("/api/jobs/:id/ticket", auth, (req, res) => {
@@ -565,22 +608,47 @@ app.post("/api/jobs/:id/ticket", auth, (req, res) => {
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 }
-function reportEmailTable(reportId, rows, job) {
-  const th = "border:1px solid #9eabc0;background:#dce7f6;padding:7px 9px;font-weight:700;text-align:center;";
-  const td = "border:1px solid #cbd3df;padding:6px 9px;text-align:center;";
+function reportEmailTable(reportId, rows, job, inputDesign) {
+  const d = normalizeReportDesign(inputDesign);
+  const border = d.borderWidth ? `${d.borderWidth}px solid ${d.borderColor}` : "none";
+  const base = `border:${border};padding:${d.cellPadding}px 9px;font-family:${d.fontFamily},Arial,sans-serif;font-size:${d.fontSize}px;color:#263246;vertical-align:middle;`;
+  const th = `${base}background:${d.headerBg};color:${d.headerText};font-weight:700;text-align:center;`;
+  const td = `${base}text-align:center;`;
   if (reportId === "cs") {
-    const body = rows.map(r => `<tr><td style="${td}">${escapeHtml(r.client)}</td><td style="${td}">${Number(r.count || 0).toLocaleString("en-IN")}</td></tr>`).join("");
-    return `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:13px;min-width:420px"><thead><tr><th style="${th}">client</th><th style="${th}">Count of waybill_number</th></tr></thead><tbody>${body}<tr><td style="${th}">Grand Total</td><td style="${th}">${Number(job.csGrandTotal || 0).toLocaleString("en-IN")}</td></tr></tbody></table>`;
+    const body = rows.map(r => `<tr><td style="${td}text-align:${d.alignment}">${escapeHtml(r.client)}</td><td style="${td}">${Number(r.count || 0).toLocaleString("en-IN")}</td></tr>`).join("");
+    const total = `<tr><td style="${base}background:${d.grandBg};font-weight:700">Grand Total</td><td style="${base}background:${d.grandBg};font-weight:700;text-align:center">${Number(job.csGrandTotal || 0).toLocaleString("en-IN")}</td></tr>`;
+    return `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-family:${d.fontFamily},Arial,sans-serif"><thead><tr><th style="${th}">client</th><th style="${th}">Count of waybill_number</th></tr></thead><tbody>${body}${total}</tbody></table>`;
   }
   const headers = ["remark", "sr", ...AGING, "Grand Total"];
   const head = headers.map(h => `<th style="${th}">${escapeHtml(h)}</th>`).join("");
   const body = rows.map(r => {
-    const style = r.isGrand ? "background:#bbd5f2;font-weight:700;" : r.isSubtotal ? "background:#dceaf8;font-weight:700;" : "";
+    const bg = r.isGrand ? d.grandBg : r.isSubtotal ? d.subtotalBg : "";
+    const style = bg ? `background:${bg};font-weight:700;` : "";
     const cells = [r.remark, r.sr, ...AGING.map(a => r.counts?.[a] ? Number(r.counts[a]).toLocaleString("en-IN") : ""), r.total ? Number(r.total).toLocaleString("en-IN") : ""];
     return `<tr>${cells.map(v => `<td style="${td}${style}">${escapeHtml(v)}</td>`).join("")}</tr>`;
   }).join("");
-  return `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+  return `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-family:${d.fontFamily},Arial,sans-serif"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
 }
+
+
+app.post("/api/jobs/:id/design", auth, async (req, res) => {
+  const job = jobs.get(req.params.id);
+  if (!job || job.status !== "completed") return res.status(409).json({ error:"Reports abhi ready nahi hain." });
+  const reportId = String(req.body?.reportId || "");
+  if (!["morning","cs","security"].includes(reportId)) return res.status(400).json({ error:"Invalid report section." });
+  const filePath = job.reportPaths?.[reportId];
+  if (!filePath || !(await fs.stat(filePath).then(() => true).catch(() => false))) return res.status(404).json({ error:"Report Excel file nahi mili." });
+  try {
+    const design = await applyReportDesign(filePath, req.body?.design || {});
+    job.reportDesigns = { ...(job.reportDesigns || {}), [reportId]:design };
+    await fs.writeFile(ACTIVE_STATE, JSON.stringify({ ...job, inputPath:undefined }), "utf8");
+    res.json({ ok:true, reportId, design });
+  } catch(error) {
+    console.error("Report design update failed:", error);
+    res.status(500).json({ error:`Report design apply nahi hua: ${error.message}` });
+  }
+});
+
 app.post("/api/jobs/:id/send", auth, async (req, res) => {
   const job = jobs.get(req.params.id);
   if (!job || job.status !== "completed") return res.status(409).json({ error: "Reports abhi ready nahi hain." });
@@ -598,7 +666,7 @@ app.post("/api/jobs/:id/send", auth, async (req, res) => {
   if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) return res.status(503).json({ error: "Email sending setup pending hai. Local processor mein SMTP_HOST, SMTP_USER aur SMTP_PASS configure karna hoga." });
   const subject = String(req.body?.subject || reportNames[reportId]).replace(/\{\{DATE\}\}/g, new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" }));
   const bodyText = String(req.body?.body || "Please find the report below.").replace(/\{\{DATE\}\}/g, new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" }));
-  const html = `<div style="font-family:Arial,sans-serif;color:#222;font-size:14px;line-height:1.55">${escapeHtml(bodyText).replace(/\r?\n/g, "<br>")}<br><br>${reportEmailTable(reportId, reportRows, job)}</div>`;
+  const design = normalizeReportDesign(req.body?.design || job.reportDesigns?.[reportId] || {});\n  const html = `<div style="font-family:${design.fontFamily},Arial,sans-serif;color:#222;font-size:14px;line-height:1.55">${escapeHtml(bodyText).replace(/\r?\n/g, "<br>")}<br><br>${reportEmailTable(reportId, reportRows, job, design)}</div>`;
   try {
     const transporter = nodemailer.createTransport({ host: SMTP_HOST, port: Number(SMTP_PORT), secure: String(SMTP_SECURE).toLowerCase() === "true", auth: { user: SMTP_USER, pass: SMTP_PASS } });
     const info = await transporter.sendMail({ from: MAIL_FROM || SMTP_USER, to, cc, subject, text: bodyText, html, attachments: [{ filename: path.basename(attachmentPath), path: attachmentPath, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }] });
