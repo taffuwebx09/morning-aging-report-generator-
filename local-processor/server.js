@@ -7,6 +7,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
+import nodemailer from "nodemailer";
 import { once } from "node:events";
 import { finished } from "node:stream/promises";
 
@@ -546,9 +547,60 @@ app.get("/api/jobs/:id", auth, (req, res) => {
 app.post("/api/jobs/:id/ticket", auth, (req, res) => {
   const j = jobs.get(req.params.id);
   if (!j || j.status !== "completed" || !j.outputPath) return res.status(409).json({ error: "Workbook abhi ready nahi hai." });
+  const reportId = String(req.body?.reportId || "all");
+  const filePath = reportId === "all" ? j.outputPath : j.reportPaths?.[reportId];
+  if (!filePath || !["all", "morning", "cs", "security"].includes(reportId)) return res.status(404).json({ error: "Requested report file nahi mili." });
+  const filename = reportId === "all" ? j.filename : path.basename(filePath);
   const ticket = crypto.randomBytes(24).toString("hex");
-  tickets.set(ticket, { jobId: j.id, expiresAt: Date.now() + 60_000 });
+  tickets.set(ticket, { jobId: j.id, filePath, filename, expiresAt: Date.now() + 60_000 });
   res.json({ url: `http://${HOST}:${PORT}/api/jobs/${j.id}/download?ticket=${ticket}` });
+});
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+}
+function reportEmailTable(reportId, rows, job) {
+  const th = "border:1px solid #9eabc0;background:#dce7f6;padding:7px 9px;font-weight:700;text-align:center;";
+  const td = "border:1px solid #cbd3df;padding:6px 9px;text-align:center;";
+  if (reportId === "cs") {
+    const body = rows.map(r => `<tr><td style="${td}">${escapeHtml(r.client)}</td><td style="${td}">${Number(r.count || 0).toLocaleString("en-IN")}</td></tr>`).join("");
+    return `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:13px;min-width:420px"><thead><tr><th style="${th}">client</th><th style="${th}">Count of waybill_number</th></tr></thead><tbody>${body}<tr><td style="${th}">Grand Total</td><td style="${th}">${Number(job.csGrandTotal || 0).toLocaleString("en-IN")}</td></tr></tbody></table>`;
+  }
+  const headers = ["remark", "sr", ...AGING, "Grand Total"];
+  const head = headers.map(h => `<th style="${th}">${escapeHtml(h)}</th>`).join("");
+  const body = rows.map(r => {
+    const style = r.isGrand ? "background:#bbd5f2;font-weight:700;" : r.isSubtotal ? "background:#dceaf8;font-weight:700;" : "";
+    const cells = [r.remark, r.sr, ...AGING.map(a => r.counts?.[a] ? Number(r.counts[a]).toLocaleString("en-IN") : ""), r.total ? Number(r.total).toLocaleString("en-IN") : ""];
+    return `<tr>${cells.map(v => `<td style="${td}${style}">${escapeHtml(v)}</td>`).join("")}</tr>`;
+  }).join("");
+  return `<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:12px"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+app.post("/api/jobs/:id/send", auth, async (req, res) => {
+  const job = jobs.get(req.params.id);
+  if (!job || job.status !== "completed") return res.status(409).json({ error: "Reports abhi ready nahi hain." });
+  const reportId = String(req.body?.reportId || "");
+  if (!["morning", "cs", "security"].includes(reportId)) return res.status(400).json({ error: "Invalid report section." });
+  const reportNames = { morning: "Morning Aging Report", cs: "CS Aging Report", security: "Security Aging Report" };
+  const reportRows = job.reportPreviews?.[reportId];
+  const attachmentPath = job.reportPaths?.[reportId];
+  if (!Array.isArray(reportRows) || !attachmentPath || !(await fs.stat(attachmentPath).then(() => true).catch(() => false))) return res.status(404).json({ error: "Selected report attachment nahi mili." });
+  const split = value => (Array.isArray(value) ? value : String(value || "").split(/[;,\n]/)).map(v => String(v).trim()).filter(Boolean);
+  const to = split(req.body?.to), cc = split(req.body?.cc);
+  const validEmail = value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+  if (!to.length || [...to, ...cc].some(v => !validEmail(v))) return res.status(400).json({ error: "Valid To aur CC email addresses enter karo. To mein kam se kam ek email required hai." });
+  const { SMTP_HOST, SMTP_PORT = "587", SMTP_SECURE = "false", SMTP_USER, SMTP_PASS, MAIL_FROM } = process.env;
+  if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) return res.status(503).json({ error: "Email sending setup pending hai. Local processor mein SMTP_HOST, SMTP_USER aur SMTP_PASS configure karna hoga." });
+  const subject = String(req.body?.subject || reportNames[reportId]).replace(/\{\{DATE\}\}/g, new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" }));
+  const bodyText = String(req.body?.body || "Please find the report below.").replace(/\{\{DATE\}\}/g, new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" }));
+  const html = `<div style="font-family:Arial,sans-serif;color:#222;font-size:14px;line-height:1.55">${escapeHtml(bodyText).replace(/\r?\n/g, "<br>")}<br><br>${reportEmailTable(reportId, reportRows, job)}</div>`;
+  try {
+    const transporter = nodemailer.createTransport({ host: SMTP_HOST, port: Number(SMTP_PORT), secure: String(SMTP_SECURE).toLowerCase() === "true", auth: { user: SMTP_USER, pass: SMTP_PASS } });
+    const info = await transporter.sendMail({ from: MAIL_FROM || SMTP_USER, to, cc, subject, text: bodyText, html, attachments: [{ filename: path.basename(attachmentPath), path: attachmentPath, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }] });
+    res.json({ ok: true, messageId: info.messageId, report: reportNames[reportId], recipients: to.length + cc.length });
+  } catch (error) {
+    console.error("Mail send failed:", error);
+    res.status(502).json({ error: `Email send nahi hua: ${error.message || "SMTP error"}` });
+  }
 });
 
 app.get("/api/jobs/:id/download", async (req, res) => {
@@ -557,13 +609,13 @@ app.get("/api/jobs/:id/download", async (req, res) => {
   if (!entry || entry.jobId !== req.params.id || entry.expiresAt < Date.now()) return res.status(401).send("Download link expire ho gaya. Website se dobara Download click karo.");
   tickets.delete(ticket);
   const job = jobs.get(req.params.id);
-  if (!job?.outputPath) return res.status(404).send("Workbook nahi mili. CSV dobara process karo.");
+  if (!job || !entry.filePath) return res.status(404).send("Workbook nahi mili. CSV dobara process karo.");
   try {
-    const stat = await fs.stat(job.outputPath);
+    const stat = await fs.stat(entry.filePath);
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
     res.setHeader("Content-Length", stat.size);
-    res.setHeader("Content-Disposition", `attachment; filename="${job.filename}"`);
-    const stream = createReadStream(job.outputPath);
+    res.setHeader("Content-Disposition", `attachment; filename="${entry.filename}"`);
+    const stream = createReadStream(entry.filePath);
     stream.on("error", e => {
       console.error("Download stream error:", e);
       if (!res.headersSent) res.status(500);
