@@ -213,7 +213,7 @@ function App() {
     const Icon = report.icon;
     const settings = mailSettings[report.id] || DEFAULT_MAIL[report.id];
     const count = report.id === "morning" ? job?.rowsProcessed : report.id === "security" ? job?.securityTotal : report.id === "cs" ? job?.csGrandTotal : null;
-    const generated = status === "done" && Boolean(job?.reportPreviews?.[report.id]);
+    const generated = Boolean(job?.reportPreviews?.[report.id]);
     return <article className="report-card">
       <div className="report-head"><div className={`report-icon ${report.color}`}><Icon size={25} /></div><div className="report-heading"><h3>{report.title}</h3><p>{report.description}</p></div><span className={`status-tag ${generated ? "ready" : "waiting"}`}><i />{generated ? "Ready" : "Awaiting processor"}</span></div>
       <div className="report-stats"><div><small>Total Shipments</small><strong>{count != null ? Number(count).toLocaleString("en-IN") : "—"}</strong></div><div className="progress-ring"><b>{generated ? "100%" : "—"}</b><small>{generated ? "Processed" : "Pending"}</small></div></div>
