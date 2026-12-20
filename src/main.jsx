@@ -234,8 +234,7 @@ function App() {
     const settings = mailSettings[report.id] || DEFAULT_MAIL[report.id];
     const generated = status === "done" && Boolean(job?.reportPreviews?.[report.id]);
     return <><div className="page-heading report-page-heading"><div><span className="welcome">REPORT SECTION</span><h1><Icon className={report.color} />{report.title}</h1><p>{report.description}. This section is independent from the other two reports.</p></div><button className="outline-btn" onClick={() => setPage("dashboard")}><LayoutDashboard size={15} />Dashboard</button></div>
-      <UploadPanel />
-      <div className="detail-grid"><article className="detail-card"><div className="detail-title"><FileSpreadsheet /><div><h2>Excel Report</h2><p>{report.file}</p></div><span className={`status-tag ${generated ? "ready" : "waiting"}`}>{generated ? "Ready" : "Awaiting processor"}</span></div><div className="detail-placeholder">{generated ? <><CheckCircle2 size={28} /><b>Report generated</b><span>Current processor workbook is available for download.</span><button className="primary-btn" onClick={downloadWorkbook}><Download size={16} />Download Excel</button></> : <><Clock3 size={28} /><b>Report output not available yet</b><span>The current local processor only returns the Morning Aging workbook. CS and Security report generation will become available after its processing update.</span></>}</div></article>
+      <div className="detail-grid"><article className="detail-card"><div className="detail-title"><FileSpreadsheet /><div><h2>Excel Report</h2><p>{report.file}</p></div><span className={`status-tag ${generated ? "ready" : "waiting"}`}>{generated ? "Ready" : "Awaiting processor"}</span></div><div className="detail-placeholder">{generated ? <><CheckCircle2 size={28} /><b>Report generated</b><span>Current processor workbook is available for download.</span><button className="primary-btn" onClick={downloadWorkbook}><Download size={16} />Download Excel</button></> : <><Clock3 size={28} /><b>Report output not available yet</b><span>All three report tabs are generated together from the same uploaded CSV. This report is available as a separate formatted preview and as a tab in the Excel workbook.</span></>}</div></article>
       <article className="detail-card"><div className="detail-title"><Mail /><div><h2>Mail Recipients</h2><p>Saved separately for this report</p></div><button className="settings-btn" onClick={() => openMailSettings(report.id)}><Settings size={15} />Edit</button></div><div className="recipient-detail"><label>TO</label><p>{settings.to.length ? settings.to.join(", ") : "No recipient email IDs saved."}</p><label>CC</label><p>{settings.cc.length ? settings.cc.join(", ") : "No CC email IDs saved."}</p></div><button className="send-btn full" onClick={() => showSendNotice(report.title)}><Send size={16} />Send {report.short} Mail</button></article></div>
       {generated && <ReportPreview report={report} />}
     </>;
@@ -258,6 +257,7 @@ function App() {
         <p className="template-hint">Use <code>{"{{DATE}}"}</code> to insert the report date. The email will use a formatted HTML report table rather than plain text when mail sending is connected.</p>
         <div className="settings-actions"><button className="outline-btn" onClick={() => setPage(report.id)}>Cancel</button><button className="primary-btn" onClick={saveMailSettings}><Save size={16} />Save Settings</button></div>
       </div></section>
+      {job?.reportPreviews?.[report.id] && <ReportPreview report={report} />}
     </>;
   }
 
