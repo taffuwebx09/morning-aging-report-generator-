@@ -3,7 +3,7 @@
 ## What this release provides
 - Vercel-hosted React/Vite dashboard with separate Morning Aging, CS Aging, and Security Aging sections.
 - Upload one projection CSV and generate all three reports in one processing run.
-- One Excel workbook containing three formatted report tabs plus Processed Data (additional Processed Data tabs are created when Excel's row limit is reached).
+- One combined Excel workbook containing three formatted report tabs plus Processed Data, and three individual XLSX report files for separate downloads/email attachments (additional Processed Data tabs are created when Excel's row limit is reached).
 - Browser previews styled like a professional spreadsheet, with headers, borders, subtotal rows, and grand totals.
 - Report-specific To/CC/subject/body settings saved in the browser.
 - Completed report data and workbook persist on the local Windows PC until the user selects **Clear All Data** or processes a new CSV.
@@ -27,12 +27,12 @@ Internet is needed during first setup to download Node.js and npm dependencies. 
 7. Use each report's own To/CC settings. Email sending is not connected in this release.
 8. Keep the CMD window running while using the dashboard and downloading the workbook.
 
-## Data retention
+## Email setup (one-time per Windows PC)\n1. Configure an SMTP account that is permitted to send mail. For Gmail, use a Google App Password if the Workspace account allows it; ordinary account passwords are not supported.\n2. Copy `local-processor\\mail-config.example.json` to `%USERPROFILE%\\.morning-aging-report-processor\\mail-config.json` (create the folder if needed).\n3. Fill in `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `MAIL_FROM`. Never commit the real config or share the App Password.\n4. Restart the Desktop processor shortcut. The Send buttons will send each report's formatted HTML table in the email body and attach that report's own formatted XLSX file.\n\nThe app stores SMTP credentials only in the local Windows user profile. If your company Google Workspace blocks SMTP/App Password access, an administrator-approved Gmail OAuth/API integration will be needed instead.\n\n## Data retention
 - The processor stores the generated workbook and report metadata under the Windows user's `%USERPROFILE%\\.morning-aging-report-processor\\data` directory.
 - Refreshing the website, navigating between sections, closing the browser, or reopening it does not clear completed reports.
 - Clicking **Clear All Data** deletes the saved workbook and report metadata.
 - Processing a new CSV replaces the previous generated report set after a confirmation prompt.
-- The source CSV and intermediate cleaned CSV are removed after processing; the completed XLSX and compact report summaries remain.
+- The source CSV and intermediate cleaned CSV are removed after processing; the combined workbook, three individual report workbooks, and compact report summaries remain.
 - The local processor must be running to reconnect to the saved local reports and download the workbook.
 
 ## CSV requirements and report logic
