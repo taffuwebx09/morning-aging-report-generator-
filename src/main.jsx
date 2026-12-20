@@ -5,7 +5,7 @@ import {
   LoaderCircle, ShieldCheck, RefreshCw, LockKeyhole, Wifi, HardDrive,
   Zap, Brush, Repeat2, BarChart3, Headphones, LayoutDashboard, Sun,
   Users, Mail, Settings, Eye, Send, ChevronRight, Bell, Clock3, Save,
-  Menu, X, FileText
+  Menu, X, FileText, Trash2, AlertCircle
 } from "lucide-react";
 import "./style.css";
 
@@ -59,6 +59,24 @@ function App() {
 
   useEffect(() => () => { if (poll.current) clearTimeout(poll.current); }, []);
   useEffect(() => { localStorage.setItem("aging-report-mail-settings", JSON.stringify(mailSettings)); }, [mailSettings]);
+  useEffect(() => {
+    const savedToken = localStorage.getItem(TOKEN_KEY);
+    if (!savedToken) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const health = await localFetch(`${API}/api/health`, { cache: "no-store" });
+        if (!health.ok) return;
+        const verify = await localFetch(`${API}/api/verify`, { headers: { "X-Processor-Token": savedToken }, cache: "no-store" });
+        if (!verify.ok || cancelled) return;
+        setConnected(true);
+        const response = await localFetch(`${API}/api/state`, { headers: { "X-Processor-Token": savedToken }, cache: "no-store" });
+        const data = await response.json().catch(() => ({}));
+        if (!cancelled && data?.id) { setJob(data); setStatus("done"); setProgress(100); setStage("Saved reports restored"); }
+      } catch {}
+    })();
+    return () => { cancelled = true; };
+  }, []);
 
   async function connect() {
     const key = token.trim();
@@ -71,13 +89,15 @@ function App() {
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || "Local processor key incorrect hai.");
       localStorage.setItem(TOKEN_KEY, key); setToken(key); setConnected(true);
+      const saved = await localFetch(`${API}/api/state`, { headers: { "X-Processor-Token": key }, cache: "no-store" }).then(r => r.json()).catch(() => ({}));
+      if (saved?.id) { setJob(saved); setStatus("done"); setProgress(100); setStage("Saved reports restored"); }
     } catch (e) {
       const message = e?.message || "";
       setError(message.includes("Failed to fetch") ? "Processor connect nahi hua. `npm run processor` terminal mein running rakho. Browser Local Network / Loopback permission maange toh Allow karo." : message);
     } finally { setConnecting(false); }
   }
   function chooseFile(next) {
-    setError(""); setJob(null);
+    setError("");
     if (!next) return;
     if (!/\.csv$/i.test(next.name)) { setFile(null); setStatus("idle"); setError("Please projection CSV file upload karo (.csv)."); return; }
     setFile(next); setStatus("ready"); setProgress(0);
@@ -95,6 +115,7 @@ function App() {
   function startProcessing() {
     if (!connected) { setError("Pehle local processor connect karo."); return; }
     if (!file) { setError("Pehle CSV file select karo."); return; }
+    if (job && !window.confirm("New CSV process karne se current saved reports replace ho jayengi. Continue?")) return;
     if (poll.current) clearTimeout(poll.current);
     setError(""); setJob(null); setStatus("uploading"); setUploadProgress(0); setStage("Uploading CSV to your own laptop");
     const body = new FormData(); body.append("file", file, file.name); setUploadProgress(10);
@@ -116,6 +137,19 @@ function App() {
       document.body.appendChild(anchor); anchor.click(); anchor.remove();
       setStage("Download started. Local processor terminal open rakho jab tak file complete download na ho.");
     } catch (e) { setError(e.message || "Download start nahi ho saka."); }
+  }
+  async function clearAllData() {
+    if (!connected) { setError("Clear All Data ke liye pehle local processor connect karo."); return; }
+    if (!window.confirm("Clear All Data? Uploaded CSV se generated teeno reports aur saved workbook permanently delete ho jayenge.")) return;
+    try {
+      const response = await localFetch(`${API}/api/data`, { method: "DELETE", headers: { "X-Processor-Token": token } });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Data clear nahi hua.");
+      if (poll.current) clearTimeout(poll.current);
+      setJob(null); setFile(null); setStatus("idle"); setProgress(0); setStage(""); setError("");
+      if (picker.current) picker.current.value = "";
+      setNotice("All saved report data cleared."); setTimeout(() => setNotice(""), 3500);
+    } catch (e) { setError(e.message || "Data clear nahi hua."); }
   }
   function disconnect() { setConnected(false); localStorage.removeItem(TOKEN_KEY); setToken(""); }
   function openMailSettings(id) {
@@ -168,16 +202,18 @@ function App() {
         <div className="last-processed"><Clock3 size={18} /><div><small>Last Processed</small><b>{job?.completedAt ? new Date(job.completedAt).toLocaleString("en-IN") : "Not processed yet"}</b></div></div>
         <button className="outline-btn" onClick={startProcessing} disabled={!file || !connected || status === "uploading" || status === "processing"}><RefreshCw size={15} />{job ? "Reprocess" : "Process CSV"}</button>
       </div>
+      {job?.warnings?.length > 0 && status === "done" && <div className="notice-success"><AlertTriangle size={16} />{job.warnings.join(" ")}</div>}
       {(status === "uploading" || status === "processing") && <div className="progress-line"><div><b>{stage || "Processing projection"}</b><strong>{status === "uploading" ? uploadProgress : progress}%</strong></div><div className="track"><i style={{ width: `${status === "uploading" ? uploadProgress : progress}%` }} /></div></div>}
       {error && <div className="error"><AlertTriangle size={17} />{error}</div>}
-      {status === "done" && <div className="notice-success"><CheckCircle2 size={17} />Existing processor workbook generated. The CS and Security report outputs require the processor update before they can show as ready.</div>}
+      {status === "done" && <div className="notice-success"><CheckCircle2 size={17} />All three reports generated successfully. Data will stay saved until you upload a new CSV or choose Clear All Data.</div>}
+      <div className="upload-controls"><button className="danger-btn" onClick={clearAllData} disabled={!job || !connected}><Trash2 size={15} />Clear All Data</button><span>Saved locally on this PC · Persists after refresh and browser restart</span></div>
     </section>;
   }
   function ReportCard({ report }) {
     const Icon = report.icon;
     const settings = mailSettings[report.id] || DEFAULT_MAIL[report.id];
-    const count = report.id === "morning" ? job?.rowsProcessed : report.id === "security" ? job?.bucketTotals?.Security : job?.bucketTotals?.CS;
-    const generated = report.id === "morning" && status === "done";
+    const count = report.id === "morning" ? job?.rowsProcessed : report.id === "security" ? job?.securityTotal : report.id === "cs" ? job?.csGrandTotal : null;
+    const generated = status === "done" && Boolean(job?.reportPreviews?.[report.id]);
     return <article className="report-card">
       <div className="report-head"><div className={`report-icon ${report.color}`}><Icon size={25} /></div><div className="report-heading"><h3>{report.title}</h3><p>{report.description}</p></div><span className={`status-tag ${generated ? "ready" : "waiting"}`}><i />{generated ? "Ready" : "Awaiting processor"}</span></div>
       <div className="report-stats"><div><small>Total Shipments</small><strong>{count != null ? Number(count).toLocaleString("en-IN") : "—"}</strong></div><div className="progress-ring"><b>{generated ? "100%" : "—"}</b><small>{generated ? "Processed" : "Pending"}</small></div></div>
@@ -196,14 +232,21 @@ function App() {
   function ReportPage({ report }) {
     const Icon = report.icon;
     const settings = mailSettings[report.id] || DEFAULT_MAIL[report.id];
-    const generated = report.id === "morning" && status === "done";
+    const generated = status === "done" && Boolean(job?.reportPreviews?.[report.id]);
     return <><div className="page-heading report-page-heading"><div><span className="welcome">REPORT SECTION</span><h1><Icon className={report.color} />{report.title}</h1><p>{report.description}. This section is independent from the other two reports.</p></div><button className="outline-btn" onClick={() => setPage("dashboard")}><LayoutDashboard size={15} />Dashboard</button></div>
       <UploadPanel />
       <div className="detail-grid"><article className="detail-card"><div className="detail-title"><FileSpreadsheet /><div><h2>Excel Report</h2><p>{report.file}</p></div><span className={`status-tag ${generated ? "ready" : "waiting"}`}>{generated ? "Ready" : "Awaiting processor"}</span></div><div className="detail-placeholder">{generated ? <><CheckCircle2 size={28} /><b>Report generated</b><span>Current processor workbook is available for download.</span><button className="primary-btn" onClick={downloadWorkbook}><Download size={16} />Download Excel</button></> : <><Clock3 size={28} /><b>Report output not available yet</b><span>The current local processor only returns the Morning Aging workbook. CS and Security report generation will become available after its processing update.</span></>}</div></article>
       <article className="detail-card"><div className="detail-title"><Mail /><div><h2>Mail Recipients</h2><p>Saved separately for this report</p></div><button className="settings-btn" onClick={() => openMailSettings(report.id)}><Settings size={15} />Edit</button></div><div className="recipient-detail"><label>TO</label><p>{settings.to.length ? settings.to.join(", ") : "No recipient email IDs saved."}</p><label>CC</label><p>{settings.cc.length ? settings.cc.join(", ") : "No CC email IDs saved."}</p></div><button className="send-btn full" onClick={() => showSendNotice(report.title)}><Send size={16} />Send {report.short} Mail</button></article></div>
-      {report.id === "morning" && generated && <div className="preview-card"><div className="preview-title"><b>Morning Aging Report Preview</b><span>First 18 rows</span></div><div className="table-scroll"><table><thead><tr><th>remark</th><th>sr</th>{AGING.map(a => <th key={a}>{a}</th>)}<th>Grand Total</th></tr></thead><tbody>{preview.map((r,i)=><tr key={i} className={r.isSubtotal || r.isGrand ? "subtotal" : ""}><td>{r.remark}</td><td>{r.sr}</td>{AGING.map(a=><td key={a}>{r.counts?.[a] ? Number(r.counts[a]).toLocaleString("en-IN") : ""}</td>)}<td>{Number(r.total || 0).toLocaleString("en-IN")}</td></tr>)}</tbody></table></div></div>}
+      {generated && <ReportPreview report={report} />}
     </>;
   }
+  function ReportPreview({ report }) {
+    const rows = job?.reportPreviews?.[report.id] || [];
+    return <div className="preview-card"><div className="preview-title"><b>{report.title} · Spreadsheet Preview</b><span>{rows.length.toLocaleString("en-IN")} rows</span></div><div className="table-scroll">
+      {report.id === "cs" ? <table><thead><tr><th>client</th><th>Count of waybill_number</th></tr></thead><tbody>{rows.map((r,i)=><tr key={i}><td>{r.client}</td><td>{Number(r.count || 0).toLocaleString("en-IN")}</td></tr>)}<tr className="grand-total"><td>Grand Total</td><td>{Number(job?.csGrandTotal || 0).toLocaleString("en-IN")}</td></tr></tbody></table> : <table><thead><tr><th>remark</th><th>sr</th>{AGING.map(a => <th key={a}>{a}</th>)}<th>Grand Total</th></tr></thead><tbody>{rows.map((r,i)=><tr key={i} className={r.isSubtotal || r.isGrand ? "subtotal" : ""}><td>{r.remark}</td><td>{r.sr}</td>{AGING.map(a=><td key={a}>{r.counts?.[a] ? Number(r.counts[a]).toLocaleString("en-IN") : ""}</td>)}<td>{Number(r.total || 0).toLocaleString("en-IN") || ""}</td></tr>)}</tbody></table>}
+    </div><div className="spreadsheet-note"><FileSpreadsheet size={14}/> Excel-style formatted preview · Same report tabs are included in the workbook.</div></div>;
+  }
+
   function SettingsPage({ report }) {
     const Icon = report.icon;
     return <><div className="page-heading"><div><span className="welcome">MAIL SETTINGS</span><h1><Icon className={report.color} />{report.title}</h1><p>Recipients and email template are saved independently for this report.</p></div></div>
@@ -212,7 +255,7 @@ function App() {
         <label>CC</label><textarea rows="2" value={mailDraft.cc} onChange={e => setMailDraft(v => ({ ...v, cc: e.target.value }))} placeholder="Enter CC email IDs separated by commas" />
         <label>Email Subject</label><input value={mailDraft.subject} onChange={e => setMailDraft(v => ({ ...v, subject: e.target.value }))} />
         <label>Email Body</label><textarea rows="7" value={mailDraft.body} onChange={e => setMailDraft(v => ({ ...v, body: e.target.value }))} />
-        <p className="template-hint">Use the DATE placeholder to insert the report date when mail integration is connected.</p>
+        <p className="template-hint">Use <code>{"{{DATE}}"}</code> to insert the report date. The email will use a formatted HTML report table rather than plain text when mail sending is connected.</p>
         <div className="settings-actions"><button className="outline-btn" onClick={() => setPage(report.id)}>Cancel</button><button className="primary-btn" onClick={saveMailSettings}><Save size={16} />Save Settings</button></div>
       </div></section>
     </>;
