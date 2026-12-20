@@ -37,6 +37,13 @@ function readMailSettings() {
   catch { return DEFAULT_MAIL; }
 }
 
+
+const DEFAULT_DESIGN = { headerBg:"#dce7f6", headerText:"#203b61", borderColor:"#a9bad2", borderWidth:1, fontSize:12, cellPadding:7, subtotalBg:"#dceaf8", grandBg:"#bbd5f2", fontFamily:"Arial", alignment:"center" };
+function readReportDesigns() {
+  try { return { morning:{...DEFAULT_DESIGN}, cs:{...DEFAULT_DESIGN}, security:{...DEFAULT_DESIGN}, ...JSON.parse(localStorage.getItem("aging-report-designs") || "{}") }; }
+  catch { return { morning:{...DEFAULT_DESIGN}, cs:{...DEFAULT_DESIGN}, security:{...DEFAULT_DESIGN} }; }
+}
+
 function App() {
   const picker = useRef(null);
   const poll = useRef(null);
@@ -54,12 +61,14 @@ function App() {
   const [error, setError] = useState("");
   const [page, setPage] = useState("dashboard");
   const [mailSettings, setMailSettings] = useState(readMailSettings);
+  const [reportDesigns, setReportDesigns] = useState(readReportDesigns);
   const [mailDraft, setMailDraft] = useState({ report: "morning", to: "", cc: "", subject: "", body: "" });
   const [notice, setNotice] = useState("");
   const [mobileNav, setMobileNav] = useState(false);
 
   useEffect(() => () => { if (poll.current) clearTimeout(poll.current); }, []);
   useEffect(() => { localStorage.setItem("aging-report-mail-settings", JSON.stringify(mailSettings)); }, [mailSettings]);
+  useEffect(() => { localStorage.setItem("aging-report-designs", JSON.stringify(reportDesigns)); }, [reportDesigns]);
   useEffect(() => {
     const savedToken = localStorage.getItem(TOKEN_KEY);
     if (!savedToken) return;
@@ -171,7 +180,7 @@ function App() {
     try {
       const response = await localFetch(`${API}/api/jobs/${encodeURIComponent(job.id)}/send`, {
         method: "POST", headers: { "X-Processor-Token": token, "Content-Type": "application/json" },
-        body: JSON.stringify({ reportId, to: settings.to, cc: settings.cc, subject: settings.subject, body: settings.body })
+        body: JSON.stringify({ reportId, to: settings.to, cc: settings.cc, subject: settings.subject, body: settings.body, design: reportDesigns[reportId] || DEFAULT_DESIGN })
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Email send failed.");
@@ -273,9 +282,48 @@ function App() {
   }
   function ReportPreview({ report }) {
     const rows = job?.reportPreviews?.[report.id] || [];
-    return <div className="preview-card"><div className="preview-title"><b>{report.title} · Spreadsheet Preview</b><span>{rows.length.toLocaleString("en-IN")} rows</span></div><div className="table-scroll">
-      {report.id === "cs" ? <table><thead><tr><th>client</th><th>Count of waybill_number</th></tr></thead><tbody>{rows.map((r,i)=><tr key={i}><td>{r.client}</td><td>{Number(r.count || 0).toLocaleString("en-IN")}</td></tr>)}<tr className="grand-total"><td>Grand Total</td><td>{Number(job?.csGrandTotal || 0).toLocaleString("en-IN")}</td></tr></tbody></table> : <table><thead><tr><th>remark</th><th>sr</th>{AGING.map(a => <th key={a}>{a}</th>)}<th>Grand Total</th></tr></thead><tbody>{rows.map((r,i)=><tr key={i} className={r.isSubtotal || r.isGrand ? "subtotal" : ""}><td>{r.remark}</td><td>{r.sr}</td>{AGING.map(a=><td key={a}>{r.counts?.[a] ? Number(r.counts[a]).toLocaleString("en-IN") : ""}</td>)}<td>{Number(r.total || 0).toLocaleString("en-IN") || ""}</td></tr>)}</tbody></table>}
-    </div><div className="spreadsheet-note"><FileSpreadsheet size={14}/> Excel-style formatted preview · Same report tabs are included in the workbook.</div></div>;
+    const design = reportDesigns[report.id] || DEFAULT_DESIGN;
+    const setDesign = (key, value) => setReportDesigns(prev => ({ ...prev, [report.id]: { ...(prev[report.id] || DEFAULT_DESIGN), [key]: value } }));
+    const cellStyle = (kind = "body") => ({
+      fontFamily: design.fontFamily, fontSize: `${design.fontSize}px`, padding: `${design.cellPadding}px 9px`,
+      border: `${design.borderWidth}px solid ${design.borderColor}`,
+      textAlign: kind === "header" ? "center" : (report.id === "cs" ? design.alignment : (kind === "body" ? "center" : "center")),
+      background: kind === "header" ? design.headerBg : kind === "grand" ? design.grandBg : kind === "subtotal" ? design.subtotalBg : "#fff",
+      color: kind === "header" ? design.headerText : "#263246", fontWeight: kind === "header" || kind === "grand" || kind === "subtotal" ? 700 : 400
+    });
+    async function saveDesign() {
+      if (!connected || !job?.id) { setError("Design Excel aur mail mein apply karne ke liye local processor connect karo."); return; }
+      try {
+        const response = await localFetch(`${API}/api/jobs/${encodeURIComponent(job.id)}/design`, { method:"POST", headers:{"X-Processor-Token":token,"Content-Type":"application/json"}, body:JSON.stringify({ reportId:report.id, design }) });
+        const data = await response.json().catch(()=>({}));
+        if (!response.ok) throw new Error(data.error || "Design save nahi hua.");
+        setNotice(`${report.short} design saved. Preview, Excel aur email will use this style.`);
+        setTimeout(() => setNotice(""), 4000);
+      } catch(e) { setError(e.message || "Design save nahi hua."); }
+    }
+    return <div className="preview-card">
+      <div className="preview-title"><b>{report.title} · Spreadsheet Preview</b><span>{rows.length.toLocaleString("en-IN")} rows</span></div>
+      <div className="design-toolbar">
+        <div className="design-toolbar-heading"><Brush size={16}/><b>Report Design</b><span>Customize preview, Excel & email</span></div>
+        <div className="design-controls">
+          <label>Header <input aria-label="Header background" type="color" value={design.headerBg} onChange={e=>setDesign("headerBg",e.target.value)}/></label>
+          <label>Header text <input aria-label="Header text color" type="color" value={design.headerText} onChange={e=>setDesign("headerText",e.target.value)}/></label>
+          <label>Subtotal <input aria-label="Subtotal color" type="color" value={design.subtotalBg} onChange={e=>setDesign("subtotalBg",e.target.value)}/></label>
+          <label>Grand total <input aria-label="Grand total color" type="color" value={design.grandBg} onChange={e=>setDesign("grandBg",e.target.value)}/></label>
+          <label>Border <input aria-label="Border color" type="color" value={design.borderColor} onChange={e=>setDesign("borderColor",e.target.value)}/></label>
+          <label>Border px <select value={design.borderWidth} onChange={e=>setDesign("borderWidth",Number(e.target.value))}><option value="0">None</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select></label>
+          <label>Font size <select value={design.fontSize} onChange={e=>setDesign("fontSize",Number(e.target.value))}>{[9,10,11,12,13,14,15,16].map(n=><option key={n} value={n}>{n}px</option>)}</select></label>
+          <label>Cell padding <select value={design.cellPadding} onChange={e=>setDesign("cellPadding",Number(e.target.value))}>{[3,5,7,9,11,13].map(n=><option key={n} value={n}>{n}px</option>)}</select></label>
+          <label>Font <select value={design.fontFamily} onChange={e=>setDesign("fontFamily",e.target.value)}><option>Arial</option><option>Calibri</option><option>Georgia</option><option>Tahoma</option><option>Verdana</option></select></label>
+          {report.id === "cs" && <label>Alignment <select value={design.alignment} onChange={e=>setDesign("alignment",e.target.value)}><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option></select></label>}
+        </div>
+        <div className="design-actions"><button className="outline-btn" onClick={()=>setReportDesigns(prev=>({...prev,[report.id]:{...DEFAULT_DESIGN}}))}>Reset preview</button><button className="primary-btn" onClick={saveDesign}><Save size={15}/>Save design</button></div>
+      </div>
+      <div className="table-scroll">
+        {report.id === "cs" ? <table style={{fontFamily:design.fontFamily,fontSize:`${design.fontSize}px`}}><thead><tr>{["client","Count of waybill_number"].map(h=><th key={h} style={cellStyle("header")}>{h}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}><td style={{...cellStyle(),textAlign:design.alignment}}>{r.client}</td><td style={cellStyle()}>{Number(r.count || 0).toLocaleString("en-IN")}</td></tr>)}<tr className="grand-total"><td style={cellStyle("grand")}>Grand Total</td><td style={cellStyle("grand")}>{Number(job?.csGrandTotal || 0).toLocaleString("en-IN")}</td></tr></tbody></table> : <table style={{fontFamily:design.fontFamily,fontSize:`${design.fontSize}px`}}><thead><tr>{["remark","sr",...AGING,"Grand Total"].map(h=><th key={h} style={cellStyle("header")}>{h}</th>)}</tr></thead><tbody>{rows.map((r,i)=>{const kind=r.isGrand?"grand":r.isSubtotal?"subtotal":"body";return <tr key={i}><td style={cellStyle(kind)}>{r.remark}</td><td style={cellStyle(kind)}>{r.sr}</td>{AGING.map(a=><td key={a} style={cellStyle(kind)}>{r.counts?.[a] ? Number(r.counts[a]).toLocaleString("en-IN") : ""}</td>)}<td style={cellStyle(kind)}>{Number(r.total || 0).toLocaleString("en-IN") || ""}</td></tr>;})}</tbody></table>}
+      </div>
+      <div className="spreadsheet-note"><FileSpreadsheet size={14}/> Excel-style preview · Saved design also applies to this report's Excel file and email table.</div>
+    </div>;
   }
 
   function SettingsPage({ report }) {
