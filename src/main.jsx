@@ -42,6 +42,7 @@ function App() {
   const poll = useRef(null);
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) || "");
   const [connected, setConnected] = useState(false);
+  const [showProcessorConnect, setShowProcessorConnect] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [file, setFile] = useState(null);
   const [dragging, setDragging] = useState(false);
@@ -191,7 +192,23 @@ function App() {
       <button className="mobile-menu" onClick={() => setMobileNav(v => !v)} aria-label="Toggle menu">{mobileNav ? <X /> : <Menu />}</button>
       <div className="brand"><div className="brand-icon"><BarChart3 size={23} /></div><div><b>PST Reports</b><span>Aging & Mail Automation</span></div></div>
       <nav className="top-nav"><button className={page === "dashboard" ? "active" : ""} onClick={() => setPage("dashboard")}>Dashboard</button><button className={page === "reports" ? "active" : ""} onClick={() => setPage("reports")}>Reports</button></nav>
-      <div className={`pill ${connected ? "online" : "offline"}`}><i />{connected ? "Processor Online" : "Processor Offline"}</div>
+      <div className="processor-connect-wrap">
+        <button className={`pill processor-status ${connected ? "online" : "offline"}`} onClick={() => setShowProcessorConnect(v => !v)} aria-expanded={showProcessorConnect}>
+          <i />{connected ? "Processor Online" : "Processor Offline"}<ChevronRight className={showProcessorConnect ? "processor-chevron open" : "processor-chevron"} size={13} />
+        </button>
+        {showProcessorConnect && <div className="processor-connect-popover">
+          <div className="processor-popover-head"><div><b>Local Processor</b><small>Connect this browser to your Windows PC</small></div><button className="processor-close" onClick={() => setShowProcessorConnect(false)} aria-label="Close">×</button></div>
+          {connected ? <>
+            <div className="processor-connected"><CheckCircle2 size={18} /><span><b>Connected successfully</b><small>Reports can now be processed on this PC.</small></span></div>
+            <button className="processor-disconnect" onClick={() => { disconnect(); setShowProcessorConnect(false); }}>Disconnect this PC</button>
+          </> : <>
+            <label className="processor-key-label" htmlFor="processor-local-key">Processor key</label>
+            <input id="processor-local-key" className="processor-key-input" type="password" autoComplete="off" value={token} onChange={e => setToken(e.target.value)} placeholder="Paste key from processor window" onKeyDown={e => { if (e.key === "Enter") connect(); }} />
+            <button className="processor-connect-button" onClick={connect} disabled={connecting || !token.trim()}>{connecting ? <><LoaderCircle size={15} className="spin" />Connecting…</> : <><Wifi size={15} />Connect Processor</>}</button>
+            <small className="processor-connect-help">Keep “Start Morning Aging Processor” running on your Windows PC. The key is saved securely in this browser.</small>
+          </>}
+        </div>}
+      </div>
       <button className="icon-btn" title="Notifications"><Bell size={18} /></button>
       <div className="profile"><span className="avatar">T</span><div><b>Admin</b><small>Report Manager</small></div></div>
     </header>;
