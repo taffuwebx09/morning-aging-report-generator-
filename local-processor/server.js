@@ -666,7 +666,8 @@ app.post("/api/jobs/:id/send", auth, async (req, res) => {
   if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) return res.status(503).json({ error: "Email sending setup pending hai. Local processor mein SMTP_HOST, SMTP_USER aur SMTP_PASS configure karna hoga." });
   const subject = String(req.body?.subject || reportNames[reportId]).replace(/\{\{DATE\}\}/g, new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" }));
   const bodyText = String(req.body?.body || "Please find the report below.").replace(/\{\{DATE\}\}/g, new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" }));
-  const design = normalizeReportDesign(req.body?.design || job.reportDesigns?.[reportId] || {});\n  const html = `<div style="font-family:${design.fontFamily},Arial,sans-serif;color:#222;font-size:14px;line-height:1.55">${escapeHtml(bodyText).replace(/\r?\n/g, "<br>")}<br><br>${reportEmailTable(reportId, reportRows, job, design)}</div>`;
+  const design = normalizeReportDesign(req.body?.design || job.reportDesigns?.[reportId] || {});
+  const html = `<div style="font-family:${design.fontFamily},Arial,sans-serif;color:#222;font-size:14px;line-height:1.55">${escapeHtml(bodyText).replace(/\r?\n/g, "<br>")}<br><br>${reportEmailTable(reportId, reportRows, job, design)}</div>`;
   try {
     const transporter = nodemailer.createTransport({ host: SMTP_HOST, port: Number(SMTP_PORT), secure: String(SMTP_SECURE).toLowerCase() === "true", auth: { user: SMTP_USER, pass: SMTP_PASS } });
     const info = await transporter.sendMail({ from: MAIL_FROM || SMTP_USER, to, cc, subject, text: bodyText, html, attachments: [{ filename: path.basename(attachmentPath), path: attachmentPath, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }] });
