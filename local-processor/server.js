@@ -17,6 +17,7 @@ const MAX_DATA_ROWS = 1_048_575;
 const RETENTION_MS = 30 * 60 * 1000;
 const ROOT = path.join(os.tmpdir(), "morning-aging-report-processor");
 const UPLOADS = path.join(ROOT, "uploads");
+const ACTIVE_STATE = path.join(ROOT, "active-job.json");
 const CREDENTIAL_DIR = path.join(os.homedir(), ".morning-aging-report-processor");
 const TOKEN_FILE = path.join(CREDENTIAL_DIR, "token");
 
@@ -118,9 +119,10 @@ function update(job, patch) { Object.assign(job, patch, { updatedAt: Date.now() 
 
 async function parseCsvAndAggregate(job, inputPath, cleanedPath) {
   let headers;
-  let waybillHeader, srHeader, agingHeader, remarkHeader;
+  let waybillHeader, srHeader, agingHeader, remarkHeader, clientHeader;
   let rows = 0, counted = 0, blankWaybills = 0, unmappedAging = 0;
   const groups = new Map();
+  const csClients = new Map();
   const bucketTotals = { OPS: 0, CS: 0, Security: 0 };
   const output = createWriteStream(cleanedPath, { encoding: "utf8" });
   // The cleaned intermediate CSV MUST start with its header row.
@@ -142,7 +144,7 @@ async function parseCsvAndAggregate(job, inputPath, cleanedPath) {
       }
       headers = [...normalized];
       const map = new Map(headers.map(h => [key(h), h]));
-      const missing = ["waybill_number", "sr", "center_aging_bucket"].filter(h => !map.has(h));
+      const missing = ["waybill_number", "sr", "center_aging_bucket", "client"].filter(h => !map.has(h));
       if (missing.length) {
         const e = new Error(`Missing required CSV column(s): ${missing.join(", ")}.`);
         e.code = "MISSING_COLUMNS";
@@ -152,6 +154,7 @@ async function parseCsvAndAggregate(job, inputPath, cleanedPath) {
       srHeader = map.get("sr");
       agingHeader = map.get("center_aging_bucket");
       remarkHeader = map.get("remark");
+      clientHeader = map.get("client");
       if (!remarkHeader) {
         remarkHeader = "remark";
         headers.push("remark");
@@ -189,6 +192,10 @@ async function parseCsvAndAggregate(job, inputPath, cleanedPath) {
       const sr = norm(record[srHeader]);
       const remark = classify(sr, record[remarkHeader]);
       record[remarkHeader] = remark;
+      if (remark === "CS" && waybill) {
+        const client = norm(record[clientHeader]) || "(Blank client)";
+        csClients.set(client, (csClients.get(client) || 0) + 1);
+      }
 
       if (!waybill) {
         blankWaybills += 1;
@@ -255,7 +262,21 @@ async function parseCsvAndAggregate(job, inputPath, cleanedPath) {
   if (unmappedAging) warnings.push(`${unmappedAging.toLocaleString("en-IN")} waybills have blank or unrecognized center_aging_bucket; excluded from aging totals.`);
   if (blankWaybills) warnings.push(`${blankWaybills.toLocaleString("en-IN")} rows have empty waybill_number and were not counted.`);
   if (others.length) warnings.push(`Other existing remark groups were preserved: ${others.slice(0, 10).join(", ")}${others.length > 10 ? "…" : ""}.`);
-  return { headers, rows, counted, blankWaybills, unmappedAging, bucketTotals, reportRows, warnings };
+  const csRows = [...csClients.entries()].map(([client, count]) => ({ client, count }))
+    .sort((a, b) => b.count - a.count || a.client.localeCompare(b.client, undefined, { sensitivity: "base" }));
+  const csGrandTotal = csRows.reduce((sum, item) => sum + item.count, 0);
+  const securityGroups = groups.get("Security") || new Map();
+  const securityRows = [];
+  const securitySubtotal = { remark: "Security", sr: "", counts: Object.fromEntries(AGING.map(a => [a, 0])), total: 0, isSubtotal: true };
+  const securityDetails = [...securityGroups.values()].sort((a,b) => a.sr.localeCompare(b.sr, undefined, { numeric: true, sensitivity: "base" }));
+  for (const item of securityDetails) {
+    securityRows.push({ ...item, remark: "" });
+    for (const bucket of AGING) securitySubtotal.counts[bucket] += item.counts[bucket];
+    securitySubtotal.total += item.total;
+  }
+  const securityGrand = { remark: "Grand Total", sr: "", counts: { ...securitySubtotal.counts }, total: securitySubtotal.total, isGrand: true };
+  securityRows.unshift(securitySubtotal); securityRows.push(securityGrand);
+  return { headers, rows, counted, blankWaybills, unmappedAging, bucketTotals, reportRows, csRows, csGrandTotal, securityRows, warnings };
 }
 
 function formatHeader(row) {
@@ -304,6 +325,18 @@ async function createWorkbook(job, cleanedPath, outputPath, summary) {
     row.commit();
   }
   report.commit();
+
+  const cs = workbook.addWorksheet("CS Aging Report", { views: [{ state: "frozen", ySplit: 1 }] });
+  cs.columns = [{ width: 52 }, { width: 22 }];
+  const csHeader = cs.addRow(["client", "Count of waybill_number"]); formatHeader(csHeader); csHeader.commit();
+  for (const item of summary.csRows) { const row = cs.addRow([item.client, item.count]); row.getCell(2).numFmt = "#,##0"; row.eachCell({ includeEmpty: true }, cell => { cell.alignment = { vertical: "middle", horizontal: "center" }; cell.border = { bottom: { style: "hair", color: { argb: "FFD5DDE8" } } }; }); row.commit(); }
+  const csTotal = cs.addRow(["Grand Total", summary.csGrandTotal]); formatTotal(csTotal, true); csTotal.commit(); cs.commit();
+
+  const security = workbook.addWorksheet("Security Aging Report", { views: [{ state: "frozen", xSplit: 2, ySplit: 1 }] });
+  security.columns = [{ width: 16 }, { width: 48 }, ...AGING.map(() => ({ width: 12 })), { width: 15 }];
+  const secHeader = security.addRow(["remark", "sr", ...AGING, "Grand Total"]); formatHeader(secHeader); secHeader.commit();
+  for (const item of summary.securityRows) { const row = security.addRow([item.remark, item.sr, ...AGING.map(a => item.counts[a] || null), item.total || null]); if (item.isSubtotal || item.isGrand) formatTotal(row, Boolean(item.isGrand)); row.eachCell({ includeEmpty: true }, (cell, col) => { cell.alignment = { horizontal: col >= 3 ? "right" : "left", vertical: "middle" }; if (col >= 3) cell.numFmt = "#,##0"; }); row.commit(); }
+  security.commit();
 
   let sheetNo = 1, countInSheet = 0, exportedRows = 0, dataSheet;
   const makeDataSheet = () => {
@@ -369,16 +402,19 @@ async function processJob(job) {
       unmappedAging: summary.unmappedAging,
       bucketTotals: summary.bucketTotals,
       warnings: summary.warnings,
-      reportPreview: summary.reportRows.slice(0, 18)
+      reportPreview: summary.reportRows,
+      reportPreviews: { morning: summary.reportRows, cs: summary.csRows, security: summary.securityRows },
+      csGrandTotal: summary.csGrandTotal,
+      securityTotal: summary.securityRows.find(row => row.isGrand)?.total || 0
     });
     await createWorkbook(job, cleanPath, outputPath, summary);
     const stat = await fs.stat(outputPath);
     update(job, {
       status: "completed", progress: 100, stage: "Excel workbook ready",
       outputPath, outputSize: stat.size,
-      filename: `${job.fileBase}_Morning_Aging_Report.xlsx`
+      filename: `${job.fileBase}_Aging_Reports.xlsx`
     });
-    cleanupJob(job.id);
+    await fs.writeFile(ACTIVE_STATE, JSON.stringify({ ...job, inputPath: undefined }), "utf8");
   } catch (e) {
     console.error(`[job ${job.id}]`, e);
     update(job, { status: "error", stage: "Processing failed", error: e.message || "Unknown processor error." });
@@ -390,6 +426,7 @@ async function processJob(job) {
 }
 
 await fs.mkdir(UPLOADS, { recursive: true });
+await fs.mkdir(ROOT, { recursive: true });
 await fs.mkdir(CREDENTIAL_DIR, { recursive: true });
 try {
   processorToken = (await fs.readFile(TOKEN_FILE, "utf8")).trim();
@@ -409,12 +446,38 @@ const upload = multer({
 app.get("/api/health", (_req, res) => res.json({ ok: true, version: "2.2.1" }));
 app.get("/api/verify", auth, (_req, res) => res.json({ ok: true }));
 
+app.delete("/api/data", auth, async (_req, res) => {
+  for (const timer of cleanupTimers.values()) clearTimeout(timer);
+  cleanupTimers.clear(); tickets.clear(); jobs.clear();
+  await fs.rm(ACTIVE_STATE, { force: true }).catch(() => {});
+  const entries = await fs.readdir(ROOT, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) if (entry.isDirectory() && entry.name !== "uploads") await fs.rm(path.join(ROOT, entry.name), { recursive: true, force: true }).catch(() => {});
+  res.json({ ok: true, cleared: true });
+});
+
+app.get("/api/state", auth, async (_req, res) => {
+  try {
+    const saved = JSON.parse(await fs.readFile(ACTIVE_STATE, "utf8"));
+    if (saved?.id && saved?.outputPath && await fs.stat(saved.outputPath).then(() => true).catch(() => false)) {
+      jobs.set(saved.id, saved);
+      const { id, status, progress, stage, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt } = saved;
+      return res.json({ id, status, progress, stage, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt });
+    }
+  } catch {}
+  res.json({ job: null });
+});
+
 app.post("/api/jobs", auth, upload.single("file"), async (req, res) => {
   if (!req.file) return res.status(400).json({ error: "CSV file receive nahi hui." });
   if (!/\.csv$/i.test(req.file.originalname)) {
     await fs.rm(req.file.path, { force: true });
     return res.status(400).json({ error: "Only CSV projection files supported hain." });
   }
+  for (const timer of cleanupTimers.values()) clearTimeout(timer);
+  cleanupTimers.clear(); tickets.clear(); jobs.clear();
+  await fs.rm(ACTIVE_STATE, { force: true }).catch(() => {});
+  const oldDirs = await fs.readdir(ROOT, { withFileTypes: true }).catch(() => []);
+  for (const entry of oldDirs) if (entry.isDirectory() && entry.name !== "uploads") await fs.rm(path.join(ROOT, entry.name), { recursive: true, force: true }).catch(() => {});
   const id = crypto.randomUUID();
   const dir = path.join(ROOT, id);
   try {
@@ -439,8 +502,8 @@ app.post("/api/jobs", auth, upload.single("file"), async (req, res) => {
 app.get("/api/jobs/:id", auth, (req, res) => {
   const j = jobs.get(req.params.id);
   if (!j) return res.status(404).json({ error: "Job expire ho gaya ya exist nahi karta." });
-  const { id, status, progress, stage, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, outputSize, filename, exportedRows, dataSheets, error } = j;
-  res.json({ id, status, progress, stage, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, outputSize, filename, exportedRows, dataSheets, error });
+  const { id, status, progress, stage, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt, error } = j;
+  res.json({ id, status, progress, stage, rowsProcessed, countedWaybills, unmappedAging, bucketTotals, warnings, reportPreview, reportPreviews, csGrandTotal, securityTotal, outputSize, filename, exportedRows, dataSheets, completedAt, error });
 });
 
 app.post("/api/jobs/:id/ticket", auth, (req, res) => {
