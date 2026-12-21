@@ -577,7 +577,7 @@ const upload = multer({
   limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 }
 });
 
-app.get("/api/health", (_req, res) => res.json({ ok: true, version: "2.3.0" }));
+app.get("/api/health", (_req, res) => res.json({ ok: true, version: "2.4.0" }));
 app.get("/api/verify", auth, (_req, res) => res.json({ ok: true }));
 
 app.delete("/api/data", auth, async (_req, res) => {
@@ -758,7 +758,7 @@ app.use((error, _req, res, _next) => {
 });
 
 app.listen(PORT, HOST, () => {
-  console.log("\nPST Reports Local Processor v2.3.0 is running.");
+  console.log("\nPST Reports Local Processor v2.4.0 is running.");
   console.log(`Local API: http://${HOST}:${PORT}`);
   console.log("Copy this local processor key into the Vercel website:");
   console.log(`\n${processorToken}\n`);
