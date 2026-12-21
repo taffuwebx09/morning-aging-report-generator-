@@ -227,7 +227,7 @@ function App() {
       <button className={page === "dashboard" ? "selected" : ""} onClick={() => { setPage("dashboard"); setMobileNav(false); }}><LayoutDashboard />Dashboard</button>
       <div className="side-label">REPORT SECTIONS</div>
       {REPORTS.map(r => { const Icon = r.icon; return <button key={r.id} className={page === r.id || page === `${r.id}-settings` ? "selected" : ""} onClick={() => { setPage(r.id); setMobileNav(false); }}><Icon className={r.color} />{r.short}<ChevronRight className="side-arrow" /></button>; })}
-      <div className="sidebar-bottom"><div className="side-help"><Headphones size={17} /><span>Need help?<small>Processor setup guide</small></span></div><span className="version">v2.3.0</span></div>
+      <div className="sidebar-bottom"><div className="side-help"><Headphones size={17} /><span>Need help?<small>Processor setup guide</small></span></div><span className="version">v2.4.0</span></div>
     </aside>;
   }
   function UploadPanel() {
@@ -347,7 +347,7 @@ function App() {
     {currentReport && !isSettings && <ReportPage report={currentReport} />}
     {isSettings && currentSettingsReport && <SettingsPage report={currentSettingsReport} />}
     {notice && <div className="toast"><CheckCircle2 size={17} />{notice}<button onClick={() => setNotice("")}>×</button></div>}
-    <footer><span>PST Reports · Aging & Mail Automation</span><span>Local processing · v2.3.0</span></footer>
+    <footer><span>PST Reports · Aging & Mail Automation</span><span>Local processing · v2.4.0</span></footer>
   </main></div></div>;
 }
 createRoot(document.getElementById("root")).render(<App />);
