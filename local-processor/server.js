@@ -302,7 +302,7 @@ async function applyReportDesign(filePath, input) {
   const d = normalizeReportDesign(input);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.readFile(filePath);
-  const sheet = workbook.worksheets[0];
+  const sheet = workbook.getWorksheet("Report Summary") || workbook.worksheets[0];
   if (!sheet) throw new Error("Report worksheet missing.");
   sheet.eachRow({ includeEmpty:true }, (row, rowNo) => {
     const first = String(row.getCell(1).value ?? "").trim();
@@ -421,37 +421,84 @@ async function createWorkbook(job, cleanedPath, outputPath, summary) {
 }
 
 
-async function createSeparateReportFiles(job, summary) {
+async function createSeparateReportFiles(job, summary, cleanedPath) {
   const reportPaths = {};
   const reports = [
     { id: "morning", name: "Morning_Aging_Report.xlsx", title: "Morning Aging Report", headers: ["remark", "sr", ...AGING, "Grand Total"], rows: summary.reportRows },
     { id: "cs", name: "CS_Aging_Report.xlsx", title: "CS Aging Report", headers: ["client", "Count of waybill_number"], rows: [...summary.csRows, { client: "Grand Total", count: summary.csGrandTotal, isGrand: true }] },
     { id: "security", name: "Security_Aging_Report.xlsx", title: "Security Aging Report", headers: ["remark", "sr", ...AGING, "Grand Total"], rows: summary.securityRows }
   ];
+
   for (const report of reports) {
-    const workbook = new ExcelJS.Workbook();
+    const filePath = path.join(job.dir, report.name);
+    const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({
+      filename: filePath, useStyles: true, useSharedStrings: false,
+      zip: { zlib: { level: 1 } }
+    });
     workbook.creator = "PST Reports";
-    const sheet = workbook.addWorksheet(report.title);
+    workbook.created = new Date();
+
+    let sheetNo = 1;
+    let rowsInSheet = 0;
+    let exportedRows = 0;
+    const dataSheets = [];
+    const makeDataSheet = () => {
+      const name = sheetNo === 1 ? "Sheet1" : `Sheet1 ${sheetNo}`;
+      const data = workbook.addWorksheet(name, { views: [{ state: "frozen", ySplit: 1 }] });
+      data.columns = summary.headers.map(h => ({ width: Math.min(34, Math.max(13, String(h).length + 2)) }));
+      const header = data.addRow(summary.headers);
+      formatHeader(header);
+      header.commit();
+      dataSheets.push(data);
+      rowsInSheet = 0;
+      return data;
+    };
+    let dataSheet = makeDataSheet();
+
+    const parser = createReadStream(cleanedPath).pipe(parse({
+      bom: true, columns: true, skip_empty_lines: true, relax_column_count: true
+    }));
+    for await (const record of parser) {
+      const recordRemark = String(record.remark || "").trim().toLowerCase();
+      if (report.id === "cs" && recordRemark !== "cs") continue;
+      if (report.id === "security" && recordRemark !== "security") continue;
+      if (rowsInSheet >= MAX_DATA_ROWS) {
+        dataSheet.commit();
+        sheetNo += 1;
+        dataSheet = makeDataSheet();
+      }
+      const values = summary.headers.map(h => String(record[h] ?? ""));
+      dataSheet.addRow(values).commit();
+      rowsInSheet += 1;
+      exportedRows += 1;
+    }
+    for (const data of dataSheets) data.commit();
+
+    const sheet = workbook.addWorksheet("Report Summary", {
+      views: [{ state: "frozen", ySplit: 1, ...(report.id !== "cs" ? { xSplit: 2 } : {}) }]
+    });
     sheet.columns = report.id === "cs"
       ? [{ width: 52 }, { width: 24 }]
       : [{ width: 16 }, { width: 48 }, ...AGING.map(() => ({ width: 12 })), { width: 15 }];
     const header = sheet.addRow(report.headers);
     formatHeader(header);
+    header.commit();
     for (const item of report.rows) {
-      let values;
-      if (report.id === "cs") values = [item.client, item.count];
-      else values = [item.remark, item.sr, ...AGING.map(a => item.counts[a] || null), item.total || null];
+      const values = report.id === "cs"
+        ? [item.client, item.count]
+        : [item.remark, item.sr, ...AGING.map(a => item.counts[a] || null), item.total || null];
       const row = sheet.addRow(values);
       if (item.isSubtotal || item.isGrand) formatTotal(row, Boolean(item.isGrand));
       row.eachCell({ includeEmpty: true }, (cell, col) => {
         cell.alignment = { horizontal: report.id === "cs" ? "center" : (col >= 3 ? "right" : "left"), vertical: "middle" };
         if (report.id === "cs" ? col === 2 : col >= 3) cell.numFmt = "#,##0";
       });
+      row.commit();
     }
-    sheet.views = [{ state: "frozen", ySplit: 1, ...(report.id !== "cs" ? { xSplit: 2 } : {}) }];
-    const filePath = path.join(job.dir, report.name);
-    await workbook.xlsx.writeFile(filePath);
+    sheet.commit();
+    await workbook.commit();
     reportPaths[report.id] = filePath;
+    console.log(`[job ${job.id}] ${report.name}: ${exportedRows.toLocaleString("en-IN")} detail rows across ${dataSheets.length} Sheet1 tab(s).`);
   }
   return reportPaths;
 }
@@ -490,7 +537,7 @@ async function processJob(job) {
       securityTotal: summary.securityRows.find(row => row.isGrand)?.total || 0
     });
     await createWorkbook(job, cleanPath, outputPath, summary);
-    const reportPaths = await createSeparateReportFiles(job, summary);
+    const reportPaths = await createSeparateReportFiles(job, summary, cleanPath);
     const stat = await fs.stat(outputPath);
     update(job, {
       status: "completed", progress: 100, stage: "Excel workbook ready", completedAt: Date.now(),
