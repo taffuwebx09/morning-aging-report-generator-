@@ -1,8 +1,10 @@
+MORNING AGING LOCAL PROCESSOR v2.4.0
+
 ONE-TIME SETUP ON WINDOWS
 1. Extract the complete project ZIP.
 2. Open desktop-installer folder.
 3. Double-click Setup.bat.
-4. Wait for setup to finish. Internet is required only for this installation and package download.
+4. Wait for setup to finish. It installs local processor v2.4.0 and the portable Node.js runtime. Internet is required for setup and package download.
 5. A Desktop shortcut named "Start Morning Aging Processor" will be created.
 
 DAILY USE
