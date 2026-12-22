@@ -176,7 +176,7 @@ function App() {
     if (!connected || !job?.id) { setError("Mail send karne se pehle local processor connect karke reports generate karo."); return; }
     const settings = mailSettings[reportId] || DEFAULT_MAIL[reportId];
     if (!settings.to?.length) { setError("Is report ke Mail Settings mein To email IDs save karo."); openMailSettings(reportId); return; }
-    setError(""); setNotice("Sending report email with formatted HTML table and Excel attachment…");
+    setError(""); setNotice("Sending email with embedded report table and matching Excel workbook attachment…");
     try {
       const response = await localFetch(`${API}/api/jobs/${encodeURIComponent(job.id)}/send`, {
         method: "POST", headers: { "X-Processor-Token": token, "Content-Type": "application/json" },
@@ -227,7 +227,7 @@ function App() {
       <button className={page === "dashboard" ? "selected" : ""} onClick={() => { setPage("dashboard"); setMobileNav(false); }}><LayoutDashboard />Dashboard</button>
       <div className="side-label">REPORT SECTIONS</div>
       {REPORTS.map(r => { const Icon = r.icon; return <button key={r.id} className={page === r.id || page === `${r.id}-settings` ? "selected" : ""} onClick={() => { setPage(r.id); setMobileNav(false); }}><Icon className={r.color} />{r.short}<ChevronRight className="side-arrow" /></button>; })}
-      <div className="sidebar-bottom"><div className="side-help"><Headphones size={17} /><span>Need help?<small>Processor setup guide</small></span></div><span className="version">v2.4.0</span></div>
+      <div className="sidebar-bottom"><div className="side-help"><Headphones size={17} /><span>Need help?<small>Processor setup guide</small></span></div><span className="version">v2.5.0</span></div>
     </aside>;
   }
   function UploadPanel() {
@@ -334,7 +334,7 @@ function App() {
         <label>CC</label><textarea rows="2" value={mailDraft.cc} onChange={e => setMailDraft(v => ({ ...v, cc: e.target.value }))} placeholder="Enter CC email IDs separated by commas" />
         <label>Email Subject</label><input value={mailDraft.subject} onChange={e => setMailDraft(v => ({ ...v, subject: e.target.value }))} />
         <label>Email Body</label><textarea rows="7" value={mailDraft.body} onChange={e => setMailDraft(v => ({ ...v, body: e.target.value }))} />
-        <p className="template-hint">Use <code>{"{{DATE}}"}</code> to insert the report date. The email will use a formatted HTML report table rather than plain text when mail sending is connected.</p>
+        <p className="template-hint">Use <code>{"{{DATE}}"}</code>, <code>{"{{DATE_LONG}}"}</code>, <code>{"{{REPORT_NAME}}"}</code> and <code>{"{{CENTER}}"}</code> in your template. The formatted spreadsheet-style HTML table is embedded in the email, and the matching Excel workbook is attached automatically.</p>
         <div className="settings-actions"><button className="outline-btn" onClick={() => setPage(report.id)}>Cancel</button><button className="primary-btn" onClick={saveMailSettings}><Save size={16} />Save Settings</button></div>
       </div></section>
       {job?.reportPreviews?.[report.id] && <ReportPreview report={report} />}
