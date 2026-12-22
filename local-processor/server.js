@@ -594,7 +594,7 @@ async function readGmailSession() {
 }
 app.get("/api/gmail/status", auth, async (_req,res) => { const session = await readGmailSession(); res.json({ connected:Boolean(session), email:session?.email || "" }); });
 app.post("/api/gmail/auth-url", auth, async (_req,res) => {
-  try { const oauth = await readGmailClient(); pendingGmailState = crypto.randomBytes(24).toString("hex"); const url = oauth.generateAuthUrl({ access_type:"offline", prompt:"consent", scope:[GMAIL_SCOPE], state:pendingGmailState }); res.json({ url }); }
+  try { const oauth = await readGmailClient(); pendingGmailState = crypto.randomBytes(24).toString("hex"); const url = oauth.generateAuthUrl({ access_type:"offline", prompt:"consent", scope:[GMAIL_SCOPE,"openid","email"], state:pendingGmailState }); res.json({ url }); }
   catch(e) { res.status(503).json({ error:`OAuth setup incomplete: ${e.message}` }); }
 });
 app.get("/oauth2callback", async (req,res) => {
@@ -603,8 +603,8 @@ app.get("/oauth2callback", async (req,res) => {
   pendingGmailState = "";
   try {
     const oauth = await readGmailClient(); const result = await oauth.getToken(code); oauth.setCredentials(result.tokens);
-    const gmail = google.gmail({ version:"v1", auth:oauth }); const profile = await gmail.users.getProfile({ userId:"me" });
-    const email = String(profile.data.emailAddress || "").toLowerCase();
+    const identity = google.oauth2({ version:"v2", auth:oauth }); const profile = await identity.userinfo.get();
+    const email = String(profile.data.email || "").toLowerCase();
     if (!email.endsWith("@delhivery.com")) return res.status(403).send("Only @delhivery.com accounts are allowed. Close this tab and connect your Delhivery Gmail.");
     await fs.writeFile(GMAIL_TOKEN_FILE,JSON.stringify({email,tokens:result.tokens}),{mode:0o600});
     res.send("<!doctype html><html><body style=\"font:16px Arial;padding:40px\"><h2>Gmail connected successfully</h2><p>Return to Morning Aging Reports. You can close this tab.</p></body></html>");
