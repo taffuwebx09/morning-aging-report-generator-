@@ -23,7 +23,7 @@ const CREDENTIAL_DIR = path.join(os.homedir(), ".morning-aging-report-processor"
 const TOKEN_FILE = path.join(CREDENTIAL_DIR, "token");
 const GMAIL_CLIENT_FILE = path.join(CREDENTIAL_DIR, "oauth-client.json");
 const GMAIL_TOKEN_FILE = path.join(CREDENTIAL_DIR, "gmail-token.json");
-const GMAIL_REDIRECT_URI = `http://localhost:${PORT}/oauth2callback`;
+const GMAIL_REDIRECT_URI = `http://127.0.0.1:${PORT}/oauth2callback`;
 const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 let pendingGmailState = "";
 
