@@ -11,7 +11,7 @@
 
 ## One-time setup on each Windows PC
 1. Download and extract the complete project ZIP.
-2. Double-click `INSTALL_WINDOWS.bat` in the project root (or run `desktop-installer\\Setup.bat`).
+2. Double-click `INSTALL_WINDOWS.bat` in the project root (or run `desktop-installer\\Setup.bat`). When prompted, select the Google Cloud **Morning Aging Report Desktop** OAuth JSON file. The installer validates it and copies it into your private Windows profile folder automatically.
 3. Allow setup to download the current Node.js 26 LTS Windows x64 ZIP from nodejs.org and verify its SHA-256 checksum.
 4. Setup installs the portable runtime under `%LOCALAPPDATA%\\MorningAging\\runtime`, processor files under `%LOCALAPPDATA%\\MorningAging\\processor`, and creates a Desktop shortcut.
 
@@ -24,13 +24,13 @@ Internet is needed during first setup to download Node.js and npm dependencies. 
 4. Upload one projection CSV and click **Process CSV**.
 5. Morning Aging, CS Aging, and Security Aging reports are generated together.
 6. Open any report section to inspect its spreadsheet-style preview and download that report's separate Excel file.
-7. Configure the local SMTP settings file when Setup opens it in Notepad. Add your Gmail address and Google App Password, save, then restart the Desktop processor shortcut.
-8. Use each report's own To/CC settings. Each email contains a formatted HTML table and attaches that report's XLSX workbook.
+7. Click **Connect Gmail** and authorize the `@delhivery.com` account on this PC.
+8. Use each report's own To/CC settings. Each email is sent through the connected Gmail account and contains the formatted HTML table plus that report's XLSX workbook.
 9. Keep the CMD window running while using the dashboard and downloading the workbook.
 
 ## Gmail OAuth setup (one-time per Windows PC)
 - Enable Gmail API in Google Cloud and create a Desktop app OAuth client.
-- Copy the downloaded OAuth JSON to `%USERPROFILE%\\.morning-aging-report-processor\\oauth-client.json` on each sending PC. Keep it private; it is not stored in GitHub.
+- The Windows installer prompts you to select the downloaded OAuth JSON and copies it to `%USERPROFILE%\\.morning-aging-report-processor\\oauth-client.json`. Keep it private; it is not stored in GitHub.
 - Add the two approved `@delhivery.com` accounts under OAuth Audience → Test users while the consent screen is in Testing.
 - In the dashboard, click **Connect Gmail**, sign in with the Delhivery account, and approve the `gmail.send` permission.
 - OAuth tokens are stored locally at `%USERPROFILE%\\.morning-aging-report-processor\\gmail-token.json`. Each employee sends from their own authorized account.
