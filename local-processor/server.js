@@ -577,7 +577,7 @@ const upload = multer({
   limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 }
 });
 
-app.get("/api/health", (_req, res) => res.json({ ok: true, version: "2.4.0" }));
+app.get("/api/health", (_req, res) => res.json({ ok: true, version: "2.5.0" }));
 app.get("/api/verify", auth, (_req, res) => res.json({ ok: true }));
 
 app.delete("/api/data", auth, async (_req, res) => {
@@ -711,13 +711,29 @@ app.post("/api/jobs/:id/send", auth, async (req, res) => {
   if (!to.length || [...to, ...cc].some(v => !validEmail(v))) return res.status(400).json({ error: "Valid To aur CC email addresses enter karo. To mein kam se kam ek email required hai." });
   const { SMTP_HOST, SMTP_PORT = "587", SMTP_SECURE = "false", SMTP_USER, SMTP_PASS, MAIL_FROM } = process.env;
   if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) return res.status(503).json({ error: "Email sending setup pending hai. Local processor mein SMTP_HOST, SMTP_USER aur SMTP_PASS configure karna hoga." });
-  const subject = String(req.body?.subject || reportNames[reportId]).replace(/\{\{DATE\}\}/g, new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" }));
-  const bodyText = String(req.body?.body || "Please find the report below.").replace(/\{\{DATE\}\}/g, new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" }));
+  const now = new Date();
+  const dateShort = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" }).format(now);
+  const dateLong = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "long", year: "numeric" }).format(now);
+  const centerName = "Surat_Brpc (Gujarat)";
+  const replaceTemplate = value => String(value || "")
+    .replace(/\{\{DATE\}\}/g, dateShort)
+    .replace(/\{\{DATE_LONG\}\}/g, dateLong)
+    .replace(/\{\{REPORT_NAME\}\}/g, reportNames[reportId])
+    .replace(/\{\{CENTER\}\}/g, centerName);
+  const subject = replaceTemplate(req.body?.subject || `${reportNames[reportId]} :: ${centerName} :: {{DATE}}`).trim();
+  const bodyText = replaceTemplate(req.body?.body || `Dear Team,\\n\\nPlease find the ${reportNames[reportId]} below. The Excel workbook is attached for your reference.\\n\\nRegards,\\nPST Operations`);
   const design = normalizeReportDesign(req.body?.design || job.reportDesigns?.[reportId] || {});
-  const html = `<div style="font-family:${design.fontFamily},Arial,sans-serif;color:#222;font-size:14px;line-height:1.55">${escapeHtml(bodyText).replace(/\r?\n/g, "<br>")}<br><br>${reportEmailTable(reportId, reportRows, job, design)}</div>`;
+  const tableHtml = reportEmailTable(reportId, reportRows, job, design);
+  const html = `<div style="font-family:${design.fontFamily},Arial,sans-serif;color:#222;font-size:14px;line-height:1.55;max-width:100%">
+    <div style="white-space:pre-line;margin:0 0 18px 0">${escapeHtml(bodyText)}</div>
+    <div style="margin:0 0 10px 0;font-weight:700;color:#263246">${escapeHtml(reportNames[reportId])}</div>
+    <div style="width:100%;overflow-x:auto">${tableHtml}</div>
+    <p style="margin:18px 0 0;color:#596579;font-size:12px">Excel workbook attached: ${escapeHtml(path.basename(attachmentPath))}</p>
+  </div>`;
+  const text = `${bodyText}\\n\\n${reportNames[reportId]}\\nExcel workbook attached: ${path.basename(attachmentPath)}`;
   try {
     const transporter = nodemailer.createTransport({ host: SMTP_HOST, port: Number(SMTP_PORT), secure: String(SMTP_SECURE).toLowerCase() === "true", auth: { user: SMTP_USER, pass: SMTP_PASS } });
-    const info = await transporter.sendMail({ from: MAIL_FROM || SMTP_USER, to, cc, subject, text: bodyText, html, attachments: [{ filename: path.basename(attachmentPath), path: attachmentPath, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }] });
+    const info = await transporter.sendMail({ from: MAIL_FROM || SMTP_USER, to, cc, subject, text, html, attachments: [{ filename: path.basename(attachmentPath), path: attachmentPath, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }] });
     res.json({ ok: true, messageId: info.messageId, report: reportNames[reportId], recipients: to.length + cc.length });
   } catch (error) {
     console.error("Mail send failed:", error);
@@ -758,7 +774,7 @@ app.use((error, _req, res, _next) => {
 });
 
 app.listen(PORT, HOST, () => {
-  console.log("\nPST Reports Local Processor v2.4.0 is running.");
+  console.log("\nPST Reports Local Processor v2.5.0 is running.");
   console.log(`Local API: http://${HOST}:${PORT}`);
   console.log("Copy this local processor key into the Vercel website:");
   console.log(`\n${processorToken}\n`);
