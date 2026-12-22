@@ -1,4 +1,4 @@
-# PST Reports v2.4.0 — Three Aging Reports & Portable Windows Processor
+# PST Reports v2.5.0 — Three Aging Reports & Portable Windows Processor
 
 ## What this release provides
 - Vercel-hosted React/Vite dashboard with separate Morning Aging, CS Aging, and Security Aging sections.
@@ -24,10 +24,18 @@ Internet is needed during first setup to download Node.js and npm dependencies. 
 4. Upload one projection CSV and click **Process CSV**.
 5. Morning Aging, CS Aging, and Security Aging reports are generated together.
 6. Open any report section to inspect its spreadsheet-style preview and download that report's separate Excel file.
-7. Use each report's own To/CC settings. Email sending is not connected in this release.
+7. Configure the local SMTP settings file when Setup opens it in Notepad. Add your Gmail address and Google App Password, save, then restart the Desktop processor shortcut.\n8. Use each report's own To/CC settings. Each email contains a formatted HTML table and attaches that report's XLSX workbook.
 8. Keep the CMD window running while using the dashboard and downloading the workbook.
 
-## Email setup (one-time per Windows PC)\n1. Configure an SMTP account that is permitted to send mail. For Gmail, use a Google App Password if the Workspace account allows it; ordinary account passwords are not supported.\n2. Copy `local-processor\\mail-config.example.json` to `%USERPROFILE%\\.morning-aging-report-processor\\mail-config.json` (create the folder if needed).\n3. Fill in `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, and `MAIL_FROM`. Never commit the real config or share the App Password.\n4. Restart the Desktop processor shortcut. The Send buttons will send each report's formatted HTML table in the email body and attach that report's own formatted XLSX file.\n\nThe app stores SMTP credentials only in the local Windows user profile. If your company Google Workspace blocks SMTP/App Password access, an administrator-approved Gmail OAuth/API integration will be needed instead.\n\n## Data retention
+## Email setup (one-time per Windows PC)
+- The Windows Setup creates `%USERPROFILE%\\.morning-aging-report-processor\\mail-config.json` automatically if it does not already exist, then opens it in Notepad.
+- Enter your SMTP details. For Gmail, use a Google App Password if your Google Workspace account permits it; normal account passwords are not supported.
+- Save the file and restart **Start Morning Aging Processor**.
+- The credentials stay in your local Windows profile. Never upload the real config file or share the App Password.
+- The Send buttons include the formatted HTML report table and attach the matching XLSX workbook.
+- If company Google Workspace blocks SMTP/App Password access, an administrator-approved Gmail OAuth/API integration may be required.
+
+## Data retention
 - The processor stores the generated workbook and report metadata under the Windows user's `%USERPROFILE%\\.morning-aging-report-processor\\data` directory.
 - Refreshing the website, navigating between sections, closing the browser, or reopening it does not clear completed reports.
 - Clicking **Clear All Data** deletes the saved workbook and report metadata.
