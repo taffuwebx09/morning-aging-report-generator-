@@ -1,4 +1,4 @@
-# PST Reports v2.5.0 — Three Aging Reports & Portable Windows Processor
+# PST Reports v2.6.0 — Three Aging Reports & Portable Windows Processor
 
 ## What this release provides
 - Vercel-hosted React/Vite dashboard with separate Morning Aging, CS Aging, and Security Aging sections.
@@ -28,13 +28,14 @@ Internet is needed during first setup to download Node.js and npm dependencies. 
 8. Use each report's own To/CC settings. Each email contains a formatted HTML table and attaches that report's XLSX workbook.
 9. Keep the CMD window running while using the dashboard and downloading the workbook.
 
-## Email setup (one-time per Windows PC)
-- The Windows Setup creates `%USERPROFILE%\\.morning-aging-report-processor\\mail-config.json` automatically if it does not already exist, then opens it in Notepad.
-- Enter your SMTP details. For Gmail, use a Google App Password if your Google Workspace account permits it; normal account passwords are not supported.
-- Save the file and restart **Start Morning Aging Processor**.
-- The credentials stay in your local Windows profile. Never upload the real config file or share the App Password.
-- The Send buttons include the formatted HTML report table and attach the matching XLSX workbook.
-- If company Google Workspace blocks SMTP/App Password access, an administrator-approved Gmail OAuth/API integration may be required.
+## Gmail OAuth setup (one-time per Windows PC)
+- Enable Gmail API in Google Cloud and create a Desktop app OAuth client.
+- Copy the downloaded OAuth JSON to `%USERPROFILE%\\.morning-aging-report-processor\\oauth-client.json` on each sending PC. Keep it private; it is not stored in GitHub.
+- Add the two approved `@delhivery.com` accounts under OAuth Audience → Test users while the consent screen is in Testing.
+- In the dashboard, click **Connect Gmail**, sign in with the Delhivery account, and approve the `gmail.send` permission.
+- OAuth tokens are stored locally at `%USERPROFILE%\\.morning-aging-report-processor\\gmail-token.json`. Each employee sends from their own authorized account.
+- Existing report generation, report-specific To/CC/subject/body settings, HTML table, and matching Excel attachment remain unchanged.
+- Never upload `oauth-client.json`, `gmail-token.json`, or any credential file to GitHub.
 
 ## Data retention
 - The processor stores the generated workbook and report metadata under the Windows user's `%USERPROFILE%\\.morning-aging-report-processor\\data` directory.
