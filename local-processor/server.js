@@ -7,7 +7,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import crypto from "node:crypto";
-import nodemailer from "nodemailer";
+import { google } from "googleapis";
 import { once } from "node:events";
 import { finished } from "node:stream/promises";
 
@@ -21,7 +21,11 @@ const UPLOADS = path.join(ROOT, "uploads");
 const ACTIVE_STATE = path.join(ROOT, "active-job.json");
 const CREDENTIAL_DIR = path.join(os.homedir(), ".morning-aging-report-processor");
 const TOKEN_FILE = path.join(CREDENTIAL_DIR, "token");
-const MAIL_CONFIG_FILE = path.join(CREDENTIAL_DIR, "mail-config.json");
+const GMAIL_CLIENT_FILE = path.join(CREDENTIAL_DIR, "oauth-client.json");
+const GMAIL_TOKEN_FILE = path.join(CREDENTIAL_DIR, "gmail-token.json");
+const GMAIL_REDIRECT_URI = `http://localhost:${PORT}/oauth2callback`;
+const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.send";
+let pendingGmailState = "";
 
 const AGING = ["0 days", "1 days", "2 days", "3 days", "4 days", "5 days", ">5 days"];
 const PRIMARY = ["OPS", "CS", "Security"];
@@ -577,7 +581,36 @@ const upload = multer({
   limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 }
 });
 
-app.get("/api/health", (_req, res) => res.json({ ok: true, version: "2.5.0" }));
+app.get("/api/health", (_req, res) => res.json({ ok: true, version: "2.6.0" }));
+
+async function readGmailClient() {
+  const data = JSON.parse(await fs.readFile(GMAIL_CLIENT_FILE, "utf8"));
+  const c = data.installed || data.web || data;
+  if (!c.client_id || !c.client_secret) throw new Error("oauth-client.json mein client_id/client_secret missing hain.");
+  return new google.auth.OAuth2(c.client_id, c.client_secret, GMAIL_REDIRECT_URI);
+}
+async function readGmailSession() {
+  try { const saved = JSON.parse(await fs.readFile(GMAIL_TOKEN_FILE, "utf8")); const oauth = await readGmailClient(); oauth.setCredentials(saved.tokens); return { oauth, email:saved.email || "" }; } catch { return null; }
+}
+app.get("/api/gmail/status", auth, async (_req,res) => { const session = await readGmailSession(); res.json({ connected:Boolean(session), email:session?.email || "" }); });
+app.post("/api/gmail/auth-url", auth, async (_req,res) => {
+  try { const oauth = await readGmailClient(); pendingGmailState = crypto.randomBytes(24).toString("hex"); const url = oauth.generateAuthUrl({ access_type:"offline", prompt:"consent", scope:[GMAIL_SCOPE], state:pendingGmailState }); res.json({ url }); }
+  catch(e) { res.status(503).json({ error:`OAuth setup incomplete: ${e.message}` }); }
+});
+app.get("/oauth2callback", async (req,res) => {
+  const code = String(req.query.code || ""), state = String(req.query.state || "");
+  if (!code || !pendingGmailState || !safeEqual(state,pendingGmailState)) return res.status(400).send("Authorization state invalid. Dashboard par Connect Gmail dobara click karein.");
+  pendingGmailState = "";
+  try {
+    const oauth = await readGmailClient(); const result = await oauth.getToken(code); oauth.setCredentials(result.tokens);
+    const gmail = google.gmail({ version:"v1", auth:oauth }); const profile = await gmail.users.getProfile({ userId:"me" });
+    const email = String(profile.data.emailAddress || "").toLowerCase();
+    if (!email.endsWith("@delhivery.com")) return res.status(403).send("Only @delhivery.com accounts are allowed. Close this tab and connect your Delhivery Gmail.");
+    await fs.writeFile(GMAIL_TOKEN_FILE,JSON.stringify({email,tokens:result.tokens}),{mode:0o600});
+    res.send("<!doctype html><html><body style=\"font:16px Arial;padding:40px\"><h2>Gmail connected successfully</h2><p>Return to Morning Aging Reports. You can close this tab.</p></body></html>");
+  } catch(e) { console.error("Gmail OAuth callback failed:",e); res.status(500).send("Gmail connection failed. Return to dashboard and try Connect Gmail again."); }
+});
+app.delete("/api/gmail/disconnect", auth, async (_req,res) => { await fs.rm(GMAIL_TOKEN_FILE,{force:true}); res.json({ok:true,connected:false}); });
 app.get("/api/verify", auth, (_req, res) => res.json({ ok: true }));
 
 app.delete("/api/data", auth, async (_req, res) => {
@@ -709,8 +742,6 @@ app.post("/api/jobs/:id/send", auth, async (req, res) => {
   const to = split(req.body?.to), cc = split(req.body?.cc);
   const validEmail = value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
   if (!to.length || [...to, ...cc].some(v => !validEmail(v))) return res.status(400).json({ error: "Valid To aur CC email addresses enter karo. To mein kam se kam ek email required hai." });
-  const { SMTP_HOST, SMTP_PORT = "587", SMTP_SECURE = "false", SMTP_USER, SMTP_PASS, MAIL_FROM } = process.env;
-  if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS) return res.status(503).json({ error: "Email sending setup pending hai. Local processor mein SMTP_HOST, SMTP_USER aur SMTP_PASS configure karna hoga." });
   const now = new Date();
   const dateShort = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" }).format(now);
   const dateLong = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "long", year: "numeric" }).format(now);
@@ -732,12 +763,30 @@ app.post("/api/jobs/:id/send", auth, async (req, res) => {
   </div>`;
   const text = `${bodyText}\\n\\n${reportNames[reportId]}\\nExcel workbook attached: ${path.basename(attachmentPath)}`;
   try {
-    const transporter = nodemailer.createTransport({ host: SMTP_HOST, port: Number(SMTP_PORT), secure: String(SMTP_SECURE).toLowerCase() === "true", auth: { user: SMTP_USER, pass: SMTP_PASS } });
-    const info = await transporter.sendMail({ from: MAIL_FROM || SMTP_USER, to, cc, subject, text, html, attachments: [{ filename: path.basename(attachmentPath), path: attachmentPath, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }] });
-    res.json({ ok: true, messageId: info.messageId, report: reportNames[reportId], recipients: to.length + cc.length });
+    const session = await readGmailSession();
+    if (!session) return res.status(503).json({ error:"Gmail connected nahi hai. Connect Gmail par click karke apna @delhivery.com account authorize karo." });
+    const boundary = "mix-" + crypto.randomBytes(12).toString("hex");
+    const alt = "alt-" + crypto.randomBytes(12).toString("hex");
+    const filename = path.basename(attachmentPath);
+    const attachment = (await fs.readFile(attachmentPath)).toString("base64").match(/.{1,76}/g)?.join("\r\n") || "";
+    const mime = [
+      `From: ${session.email}`, `To: ${to.join(", ")}`, ...(cc.length ? [`Cc: ${cc.join(", ")}`] : []),
+      `Subject: =?UTF-8?B?${Buffer.from(subject).toString("base64")}?=`, "MIME-Version: 1.0",
+      `Content-Type: multipart/mixed; boundary="${boundary}"`, "",
+      `--${boundary}`, `Content-Type: multipart/alternative; boundary="${alt}"`, "",
+      `--${alt}`, "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", Buffer.from(text).toString("base64"),
+      `--${alt}`, "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", Buffer.from(html).toString("base64"),
+      `--${alt}--`, `--${boundary}`,
+      `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet; name="${filename}"`,
+      "Content-Transfer-Encoding: base64", `Content-Disposition: attachment; filename="${filename}"`, "", attachment, `--${boundary}--`, ""
+    ].join("\r\n");
+    const raw = Buffer.from(mime).toString("base64url");
+    const gmail = google.gmail({ version:"v1", auth:session.oauth });
+    const info = await gmail.users.messages.send({ userId:"me", requestBody:{ raw } });
+    res.json({ ok:true, messageId:info.data.id, report:reportNames[reportId], recipients:to.length+cc.length, sender:session.email });
   } catch (error) {
     console.error("Mail send failed:", error);
-    res.status(502).json({ error: `Email send nahi hua: ${error.message || "SMTP error"}` });
+    res.status(502).json({ error: `Email send nahi hua. Gmail reconnect karke dobara try karo. ${error.message || ""}` });
   }
 });
 
@@ -774,7 +823,7 @@ app.use((error, _req, res, _next) => {
 });
 
 app.listen(PORT, HOST, () => {
-  console.log("\nPST Reports Local Processor v2.5.0 is running.");
+  console.log("\nPST Reports Local Processor v2.6.0 is running.");
   console.log(`Local API: http://${HOST}:${PORT}`);
   console.log("Copy this local processor key into the Vercel website:");
   console.log(`\n${processorToken}\n`);
