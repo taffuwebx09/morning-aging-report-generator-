@@ -65,6 +65,17 @@ try {
     New-Item -ItemType Directory -Force -Path $processorDir | Out-Null
     Copy-Item (Join-Path $sourceProcessor "*") $processorDir -Recurse -Force
 
+    # Create the per-user SMTP config from the safe example, without overwriting
+    # an existing config or touching saved reports and the processor key.
+    $userConfigDir = Join-Path $env:USERPROFILE ".morning-aging-report-processor"
+    $userMailConfig = Join-Path $userConfigDir "mail-config.json"
+    $exampleMailConfig = Join-Path $sourceProcessor "mail-config.example.json"
+    New-Item -ItemType Directory -Force -Path $userConfigDir | Out-Null
+    if (-not (Test-Path $userMailConfig) -and (Test-Path $exampleMailConfig)) {
+        Copy-Item $exampleMailConfig $userMailConfig
+        Write-Host "Created SMTP settings file: $userMailConfig" -ForegroundColor Cyan
+    }
+
     Push-Location $processorDir
     try {
         & $npmCmd install --omit=dev --no-audit --no-fund
@@ -108,8 +119,8 @@ pause
     Write-Host "SETUP COMPLETE" -ForegroundColor Green
     Write-Host "Desktop shortcut created: Start Morning Aging Processor"
     Write-Host "Daily use: double-click the Desktop shortcut, then open your Vercel website."
-    Write-Host "Your local key is stored securely in your Windows user profile and stays the same on this PC."
-    Write-Host "The first setup needs internet to download Node.js and processor packages."
+    Write-Host "Your local key and SMTP settings are stored in your Windows user profile and stay on this PC."
+    Write-Host "SMTP config template created if missing. Edit .morning-aging-report-processor\\mail-config.json and add your email/App Password."`nWrite-Host "The first setup needs internet to download Node.js and processor packages."
     Write-Host "After setup, no Node.js installation or VS Code is required."
 } finally {
     if (Test-Path $tempDir) { Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue }
