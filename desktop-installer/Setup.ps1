@@ -120,7 +120,8 @@ pause
     Write-Host "Desktop shortcut created: Start Morning Aging Processor"
     Write-Host "Daily use: double-click the Desktop shortcut, then open your Vercel website."
     Write-Host "Your local key and SMTP settings are stored in your Windows user profile and stay on this PC."
-    Write-Host "SMTP config template created if missing. Edit .morning-aging-report-processor\\mail-config.json and add your email/App Password."`nWrite-Host "The first setup needs internet to download Node.js and processor packages."
+    Write-Host "SMTP config template created if missing. Edit .morning-aging-report-processor\\mail-config.json and add your email/App Password."
+    Write-Host "The first setup needs internet to download Node.js and processor packages."
     Write-Host "After setup, no Node.js installation or VS Code is required."
 } finally {
     if (Test-Path $tempDir) { Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue }
