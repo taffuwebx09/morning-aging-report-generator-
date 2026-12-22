@@ -65,9 +65,35 @@ try {
     New-Item -ItemType Directory -Force -Path $processorDir | Out-Null
     Copy-Item (Join-Path $sourceProcessor "*") $processorDir -Recurse -Force
 
-    # OAuth client JSON is copied manually by the user into their private profile folder.
+    # Keep OAuth credentials outside the project folder and outside GitHub.
     $userConfigDir = Join-Path $env:USERPROFILE ".morning-aging-report-processor"
     New-Item -ItemType Directory -Force -Path $userConfigDir | Out-Null
+    $oauthTarget = Join-Path $userConfigDir "oauth-client.json"
+    $oauthReady = $false
+
+    Add-Type -AssemblyName System.Windows.Forms
+    $picker = New-Object System.Windows.Forms.OpenFileDialog
+    $picker.Title = "Select the Google Cloud OAuth JSON for Morning Aging Report Desktop"
+    $picker.Filter = "Google OAuth JSON (*.json)|*.json|All files (*.*)|*.*"
+    $picker.Multiselect = $false
+    $picker.CheckFileExists = $true
+    if ($picker.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+        try {
+            $oauthData = Get-Content -Raw -Path $picker.FileName | ConvertFrom-Json
+            $oauthClient = $oauthData.installed
+            if (-not $oauthClient) { $oauthClient = $oauthData.web }
+            if (-not $oauthClient -or -not $oauthClient.client_id -or -not $oauthClient.client_secret) {
+                throw "Selected JSON is not a valid Google Desktop OAuth client file (client_id/client_secret missing)."
+            }
+            Copy-Item -LiteralPath $picker.FileName -Destination $oauthTarget -Force
+            $oauthReady = $true
+            Write-Host "OAuth JSON securely copied to your Windows user profile." -ForegroundColor Green
+        } catch {
+            Write-Warning ("OAuth JSON was not installed: " + $_.Exception.Message)
+        }
+    } else {
+        Write-Warning "OAuth JSON selection skipped. Gmail sending will remain unavailable until you run Setup again and select the JSON."
+    }
 
     Push-Location $processorDir
     try {
