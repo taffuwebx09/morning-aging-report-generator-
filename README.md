@@ -24,8 +24,9 @@ Internet is needed during first setup to download Node.js and npm dependencies. 
 4. Upload one projection CSV and click **Process CSV**.
 5. Morning Aging, CS Aging, and Security Aging reports are generated together.
 6. Open any report section to inspect its spreadsheet-style preview and download that report's separate Excel file.
-7. Configure the local SMTP settings file when Setup opens it in Notepad. Add your Gmail address and Google App Password, save, then restart the Desktop processor shortcut.\n8. Use each report's own To/CC settings. Each email contains a formatted HTML table and attaches that report's XLSX workbook.
-8. Keep the CMD window running while using the dashboard and downloading the workbook.
+7. Configure the local SMTP settings file when Setup opens it in Notepad. Add your Gmail address and Google App Password, save, then restart the Desktop processor shortcut.
+8. Use each report's own To/CC settings. Each email contains a formatted HTML table and attaches that report's XLSX workbook.
+9. Keep the CMD window running while using the dashboard and downloading the workbook.
 
 ## Email setup (one-time per Windows PC)
 - The Windows Setup creates `%USERPROFILE%\\.morning-aging-report-processor\\mail-config.json` automatically if it does not already exist, then opens it in Notepad.
