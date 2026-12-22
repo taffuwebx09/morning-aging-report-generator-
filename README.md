@@ -1,9 +1,9 @@
-# PST Reports v2.3.0 — Three Aging Reports & Portable Windows Processor
+# PST Reports v2.4.0 — Three Aging Reports & Portable Windows Processor
 
 ## What this release provides
 - Vercel-hosted React/Vite dashboard with separate Morning Aging, CS Aging, and Security Aging sections.
 - Upload one projection CSV and generate all three reports in one processing run.
-- One combined Excel workbook containing three formatted report tabs plus Processed Data, and three individual XLSX report files for separate downloads/email attachments (additional Processed Data tabs are created when Excel's row limit is reached).
+- Three separate Excel downloads: Morning_Aging_Report.xlsx, CS_Aging_Report.xlsx, and Security_Aging_Report.xlsx. Each file includes Sheet1 with all matching source rows and a Report Summary sheet; additional Sheet1 tabs are created if the Excel row limit is reached.
 - Browser previews styled like a professional spreadsheet, with headers, borders, subtotal rows, and grand totals.
 - Report-specific To/CC/subject/body settings saved in the browser.
 - Completed report data and workbook persist on the local Windows PC until the user selects **Clear All Data** or processes a new CSV.
@@ -23,7 +23,7 @@ Internet is needed during first setup to download Node.js and npm dependencies. 
 3. Open the Vercel website and connect the processor. Paste the key once; it is saved for this PC.
 4. Upload one projection CSV and click **Process CSV**.
 5. Morning Aging, CS Aging, and Security Aging reports are generated together.
-6. Open any report section to inspect its spreadsheet-style preview and download the workbook.
+6. Open any report section to inspect its spreadsheet-style preview and download that report's separate Excel file.
 7. Use each report's own To/CC settings. Email sending is not connected in this release.
 8. Keep the CMD window running while using the dashboard and downloading the workbook.
 
@@ -32,7 +32,7 @@ Internet is needed during first setup to download Node.js and npm dependencies. 
 - Refreshing the website, navigating between sections, closing the browser, or reopening it does not clear completed reports.
 - Clicking **Clear All Data** deletes the saved workbook and report metadata.
 - Processing a new CSV replaces the previous generated report set after a confirmation prompt.
-- The source CSV and intermediate cleaned CSV are removed after processing; the combined workbook, three individual report workbooks, and compact report summaries remain.
+- The source CSV and intermediate cleaned CSV are removed after processing; the three individual report workbooks and compact report summaries remain.
 - The local processor must be running to reconnect to the saved local reports and download the workbook.
 
 ## CSV requirements and report logic
@@ -51,12 +51,13 @@ The `remark` column is recommended; if missing, it is added.
 - Security SR labels are dynamic; new SR values are included automatically.
 - Counts are row counts of non-empty waybills, not distinct AWB counts. Rows with blank or unrecognized aging buckets are excluded from aging totals and included in processing warnings.
 
-## Workbook sheets
-1. **Morning Aging Report**
-2. **CS Aging Report**
-3. **Security Aging Report**
-4. **Processed Data**
-5. **Processed Data 2**, etc. only if the Excel worksheet row limit is exceeded.
+## Separate report workbook sheets
+Each report downloads as its own `.xlsx` file:
+- `Morning_Aging_Report.xlsx`
+- `CS_Aging_Report.xlsx`
+- `Security_Aging_Report.xlsx`
+
+Each file contains **Sheet1** (complete matching source data) and **Report Summary** (formatted report totals). If a report's detail data exceeds Excel's per-sheet row limit, additional `Sheet1 2`, `Sheet1 3`, etc. tabs are created.
 
 ## Performance and limitations
 CSV parsing is streamed on the local Node processor. ExcelJS Streaming WorkbookWriter writes the workbook to disk instead of creating a large browser Blob. Performance depends on CPU, RAM, disk space, CSV width/size, and browser download behaviour. Test with the largest operational projection before relying on a production run.
