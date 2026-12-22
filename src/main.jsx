@@ -49,6 +49,8 @@ function App() {
   const poll = useRef(null);
   const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) || "");
   const [connected, setConnected] = useState(false);
+  const [gmail, setGmail] = useState({connected:false,email:""});
+  const [gmailBusy, setGmailBusy] = useState(false);
   const [showProcessorConnect, setShowProcessorConnect] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [file, setFile] = useState(null);
@@ -88,6 +90,39 @@ function App() {
     return () => { cancelled = true; };
   }, []);
 
+  async function refreshGmailStatus() {
+    if (!connected || !token) return;
+    try {
+      const r = await localFetch(`${API}/api/gmail/status`, { headers:{"X-Processor-Token":token}, cache:"no-store" });
+      const d = await r.json().catch(()=>({}));
+      if (r.ok) setGmail({connected:Boolean(d.connected),email:d.email||""});
+    } catch {}
+  }
+  useEffect(() => { refreshGmailStatus(); }, [connected, token]);
+  async function connectGmail() {
+    if (!connected) { setError("Pehle Local Processor connect karo."); return; }
+    const popup = window.open("about:blank","morning-aging-gmail-oauth","width=620,height=760");
+    setGmailBusy(true); setError("");
+    try {
+      const r = await localFetch(`${API}/api/gmail/auth-url`, {method:"POST",headers:{"X-Processor-Token":token}});
+      const d = await r.json().catch(()=>({}));
+      if (!r.ok || !d.url) throw new Error(d.error || "Google sign-in start nahi hua.");
+      if (popup) popup.location.href = d.url; else window.location.href = d.url;
+      for (let i=0;i<80;i++) {
+        await new Promise(resolve=>setTimeout(resolve,1500));
+        const check = await localFetch(`${API}/api/gmail/status`,{headers:{"X-Processor-Token":token},cache:"no-store"}).then(x=>x.json()).catch(()=>({}));
+        if (check.connected) { setGmail({connected:true,email:check.email||""}); setNotice(`Gmail connected: ${check.email}`); break; }
+      }
+    } catch(e) { if(popup) popup.close(); setError(e.message || "Gmail connect nahi hua."); }
+    finally { setGmailBusy(false); }
+  }
+  async function disconnectGmail() {
+    try {
+      const r=await localFetch(`${API}/api/gmail/disconnect`,{method:"DELETE",headers:{"X-Processor-Token":token}});
+      if(!r.ok) throw new Error("Gmail disconnect nahi hua.");
+      setGmail({connected:false,email:""});
+    } catch(e) { setError(e.message); }
+  }
   async function connect() {
     const key = token.trim();
     if (!key) { setError("Processor terminal se local key copy karke yahan paste karo."); return; }
@@ -173,6 +208,7 @@ function App() {
     setNotice("Mail settings saved on this browser."); setTimeout(() => setNotice(""), 3500);
   }
   async function sendReportMail(reportId) {
+    if (!gmail.connected) { setError("Mail bhejne se pehle Connect Gmail karke apna @delhivery.com account authorize karo."); return; }
     if (!connected || !job?.id) { setError("Mail send karne se pehle local processor connect karke reports generate karo."); return; }
     const settings = mailSettings[reportId] || DEFAULT_MAIL[reportId];
     if (!settings.to?.length) { setError("Is report ke Mail Settings mein To email IDs save karo."); openMailSettings(reportId); return; }
@@ -201,6 +237,7 @@ function App() {
       <button className="mobile-menu" onClick={() => setMobileNav(v => !v)} aria-label="Toggle menu">{mobileNav ? <X /> : <Menu />}</button>
       <div className="brand"><div className="brand-icon"><BarChart3 size={23} /></div><div><b>PST Reports</b><span>Aging & Mail Automation</span></div></div>
       <nav className="top-nav"><button className={page === "dashboard" ? "active" : ""} onClick={() => setPage("dashboard")}>Dashboard</button><button className={page === "reports" ? "active" : ""} onClick={() => setPage("reports")}>Reports</button></nav>
+      {connected && <div className="processor-connect-wrap">{gmail.connected ? <button className="pill processor-status online" title={gmail.email} onClick={disconnectGmail}><i />Gmail: {gmail.email} · Disconnect</button> : <button className="pill processor-status offline" onClick={connectGmail} disabled={gmailBusy}><i />{gmailBusy ? "Connecting Gmail…" : "Connect Gmail"}</button>}</div>}
       <div className="processor-connect-wrap">
         <button className={`pill processor-status ${connected ? "online" : "offline"}`} onClick={() => setShowProcessorConnect(v => !v)} aria-expanded={showProcessorConnect}>
           <i />{connected ? "Processor Online" : "Processor Offline"}<ChevronRight className={showProcessorConnect ? "processor-chevron open" : "processor-chevron"} size={13} />
