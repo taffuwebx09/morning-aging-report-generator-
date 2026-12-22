@@ -65,16 +65,9 @@ try {
     New-Item -ItemType Directory -Force -Path $processorDir | Out-Null
     Copy-Item (Join-Path $sourceProcessor "*") $processorDir -Recurse -Force
 
-    # Create the per-user SMTP config from the safe example, without overwriting
-    # an existing config or touching saved reports and the processor key.
+    # OAuth client JSON is copied manually by the user into their private profile folder.
     $userConfigDir = Join-Path $env:USERPROFILE ".morning-aging-report-processor"
-    $userMailConfig = Join-Path $userConfigDir "mail-config.json"
-    $exampleMailConfig = Join-Path $sourceProcessor "mail-config.example.json"
     New-Item -ItemType Directory -Force -Path $userConfigDir | Out-Null
-    if (-not (Test-Path $userMailConfig) -and (Test-Path $exampleMailConfig)) {
-        Copy-Item $exampleMailConfig $userMailConfig
-        Write-Host "Created SMTP settings file: $userMailConfig" -ForegroundColor Cyan
-    }
 
     Push-Location $processorDir
     try {
@@ -119,11 +112,10 @@ pause
     Write-Host "SETUP COMPLETE" -ForegroundColor Green
     Write-Host "Desktop shortcut created: Start Morning Aging Processor"
     Write-Host "Daily use: double-click the Desktop shortcut, then open your Vercel website."
-    Write-Host "Your local key and SMTP settings are stored in your Windows user profile and stay on this PC."
-    Write-Host "SMTP config file: $userMailConfig" -ForegroundColor Cyan
-    Write-Host "Add your Gmail address and Google App Password, then save the file."
+    Write-Host "Your local processor key and Gmail OAuth tokens are stored in your Windows user profile."
+    Write-Host "Copy your Google Desktop OAuth JSON to: $userConfigDir\oauth-client.json" -ForegroundColor Cyan
+    Write-Host "Then open the dashboard and click Connect Gmail."
     Write-Host "The first setup needs internet to download Node.js and processor packages."
-    if (Test-Path $userMailConfig) { Start-Process -FilePath "notepad.exe" -ArgumentList @($userMailConfig) }
     Write-Host "After setup, no Node.js installation or VS Code is required."
 } finally {
     if (Test-Path $tempDir) { Remove-Item $tempDir -Recurse -Force -ErrorAction SilentlyContinue }
