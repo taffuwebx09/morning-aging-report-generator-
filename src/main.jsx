@@ -52,8 +52,7 @@ function readReportDesigns() {
 
 function ToolsPage({processorVersion,connected}){
   const items=[
-    {icon:Monitor,title:"PST Pulse – Windows Setup",desc:"Automatic installer with portable runtime, local processor and silent desktop launcher.",meta:"EXE · Windows 64-bit",href:"/downloads/PST-Pulse-Setup.exe"},
-    {icon:RefreshCw,title:"Local Processor Update",desc:"Install the latest version over your existing installation. Your local reports and Gmail credentials stay in your profile.",meta:"EXE · Windows 64-bit",href:"/downloads/PST-Pulse-Setup.exe"},
+    {icon:Monitor,title:"PST Pulse — Install / Update",desc:"Install or update the local processor, portable runtime and silent desktop launcher. Existing local reports and Gmail credentials are preserved.",meta:"EXE · Windows 64-bit",href:"/downloads/PST-Pulse-Setup.exe"},
     {icon:FileSpreadsheet,title:"Sample Projection CSV",desc:"Example projection with the required report column headers and fictional test rows.",meta:"CSV",href:"/downloads/sample-projection.csv"},
     {icon:BookOpen,title:"Installation Guide",desc:"Setup, connecting to the local processor, Gmail authorization and troubleshooting.",meta:"PDF",href:"/downloads/PST-Pulse-Installation-Guide.pdf"}
   ];
