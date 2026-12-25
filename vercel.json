@@ -1,0 +1,9 @@
+{
+  "redirects": [
+    {
+      "source": "/downloads/PST-Pulse-Setup.exe",
+      "destination": "/downloads/PST-Pulse-Setup-Offline.exe",
+      "permanent": false
+    }
+  ]
+}

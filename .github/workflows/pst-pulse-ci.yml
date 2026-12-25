@@ -26,7 +26,7 @@ jobs:
           npm run preview -- --port 4178 &
           for i in {1..30}; do curl -fsS http://127.0.0.1:4178/ >/dev/null && break; sleep 1; done
           npm run test:ui
-      - run: test -f dist/downloads/PST-Pulse-Setup.exe && test -f dist/downloads/PST-Pulse-Installation-Guide.pdf
+      - run: test -f dist/downloads/PST-Pulse-Setup-Offline.exe && test -f dist/downloads/PST-Pulse-Installation-Guide.pdf
   windows-launcher:
     runs-on: windows-latest
     steps:
@@ -35,10 +35,11 @@ jobs:
         with:
           node-version: 24
       - run: npm --prefix local-processor ci
+      - run: node scripts/fetch-offline-installer.mjs
       - name: Verify GUI executable, embedded archive and PowerShell syntax
         shell: pwsh
         run: |
-          $exe = (Resolve-Path public/downloads/PST-Pulse-Setup.exe).Path
+          $exe = (Resolve-Path public/downloads/PST-Pulse-Setup-Offline.exe).Path
           $bytes = [IO.File]::ReadAllBytes($exe)
           $pe = [BitConverter]::ToInt32($bytes,0x3c)
           if ([BitConverter]::ToUInt16($bytes,$pe+24+68) -ne 2) { throw "Installer is not a Windows GUI subsystem executable" }
@@ -50,7 +51,7 @@ jobs:
       - name: Start real Windows local processor silently twice
         shell: pwsh
         run: |
-          $exe = (Resolve-Path public/downloads/PST-Pulse-Setup.exe).Path
+          $exe = (Resolve-Path public/downloads/PST-Pulse-Setup-Offline.exe).Path
           $node = (Get-Command node.exe).Source
           $root = Join-Path $env:RUNNER_TEMP "pst-smoke"
           $env:LOCALAPPDATA = Join-Path $root 'appdata'

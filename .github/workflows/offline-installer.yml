@@ -112,4 +112,8 @@ jobs:
         run: |
           cd release
           sha256sum -c PST-Pulse-Setup-Offline.exe.sha256
+          if gh release view pst-pulse-offline-2.7.0.1 >/dev/null 2>&1; then
+            echo 'Existing immutable release retained. Set a new tag and site checksum when releasing a new build.'
+            exit 0
+          fi
           gh release create pst-pulse-offline-2.7.0.1 PST-Pulse-Setup-Offline.exe PST-Pulse-Setup-Offline.exe.sha256 --target "$GITHUB_SHA" --title "PST Pulse offline installer 2.7.0.1" --notes "Includes verified Node.js and locked processor dependencies. No npm registry requests on Windows; fresh installation and update pass the Windows CI smoke test."

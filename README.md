@@ -10,8 +10,8 @@
 - A one-time Windows setup installs a portable Node.js runtime and creates a Desktop shortcut.
 
 ## One-time setup on each Windows PC
-1. Open the [website](https://morning-aging-report-generator.vercel.app/) and select **Tools**. Download and open **PST-Pulse-Setup.exe** (64-bit Windows).
-2. The graphical installer downloads and verifies the official Node.js 24 LTS portable runtime if necessary, installs locked npm dependencies, creates the desktop and Start menu shortcuts, and shows progress. Administrator permissions are not required for the per-user install; Windows may display an unsigned-app confirmation.
+1. Open the [website](https://morning-aging-report-generator.vercel.app/) and select **Tools**. Download and open **PST-Pulse-Setup-Offline.exe** (64-bit Windows).
+2. The graphical installer includes the verified Node.js 24 portable runtime and locked production dependencies, so no npm registry access is needed during setup. It creates the desktop and Start menu shortcuts and shows progress. Internet is required for the initial download, website and Gmail. Administrator permissions are not required for the per-user install; Windows may display an unsigned-app confirmation.
 3. Select the approved Google Cloud **Morning Aging Report Desktop** OAuth JSON when prompted on a new PC. Existing configuration is retained. You can skip and configure it by rerunning setup later.
 4. Click **Open PST Pulse**. On a new browser, use **PST Pulse - Connection Key** in the Windows Start menu to copy your private processor key and paste it into the website's Processor Offline panel. The key is saved in that browser.
 5. On an existing installation, finish processing, downloads and email sends before updating. Setup stages dependencies before replacing the installed processor and preserves the user's report data, credentials and processor key.
@@ -91,10 +91,10 @@ Vercel settings:
 - Output directory: `dist`
 - Root directory: `./`
 
-The desktop installer is separate and is not required for the Vercel frontend build. The compiled EXE is served as a static website asset from `public/downloads`.
+The Vercel frontend build fetches the pinned, Windows-tested offline installer release, verifies its SHA-256 checksum, and serves the executable as a static website asset from `public/downloads`. The user does not need access to GitHub or npm.
 
 ## Tests and installer build
 - `npm ci`, `npm --prefix local-processor ci`, `npm test`, and `npm run build`.
 - `scripts/build-windows.sh` creates the self-contained Windows GUI EXE from the checked-in source (requires Go 1.24+, Python 3 and the checked-in ICO). Set `GO_BIN` if needed. Rebuild whenever processor/installer files change.
 - `scripts/generate-icon.py` regenerates the approved multi-size ICO with Pillow; `scripts/generate-guide.py` regenerates the PDF with reportlab.
-- Windows CI checks the PE executable, PowerShell syntax and embedded installer payload without sending live mail. The Linux integration tests use isolated temporary home folders and fictional CSVs.
+- The offline installer release workflow checks the PE executable, PowerShell syntax, fully bundled installation, silent launcher, sample report generation and data-preserving update on a Windows runner without sending live mail. The Linux integration tests use isolated temporary home folders and fictional CSVs.

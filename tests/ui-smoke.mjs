@@ -30,7 +30,7 @@ const base=process.env.PST_TEST_URL||"http://127.0.0.1:4178";
  await page.getByRole("button",{name:"Tools",exact:true}).click();
  assert.equal(await page.getByRole("link",{name:"Download",exact:true}).count(),3);
  assert.equal(await page.getByRole("heading",{name:"PST Pulse — Install / Update",exact:true}).count(),1);
- assert.equal(await page.locator('a[href="/downloads/PST-Pulse-Setup.exe"]').count(),1);
+ assert.equal(await page.locator('a[href="/downloads/PST-Pulse-Setup-Offline.exe"]').count(),1);
  for(const href of await page.getByRole("link",{name:"Download",exact:true}).evaluateAll(nodes=>nodes.map(n=>n.getAttribute("href")))){const r=await page.request.get(base+href);assert.equal(r.status(),200);if(href.endsWith(".exe"))assert.equal((await r.body()).subarray(0,2).toString(),"MZ");}
  assert.deepEqual(errors,[]);
  console.log("UI passed: bulk chips, invalid blocking, duplicate handling, signature paste/save/reload, all download links");

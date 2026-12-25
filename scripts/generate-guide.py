@@ -17,8 +17,8 @@ def section(name,paragraphs):
  story.append(Paragraph(name,styles["Section"]))
  for p in paragraphs:story.append(Paragraph(p,styles["Copy"]))
 section("01  Install or update",[
- "Open <b>morning-aging-report-generator.vercel.app</b> and select <b>Tools</b>. Download <b>PST-Pulse-Setup.exe</b>, then open it. The first installation requires internet and Windows 64-bit.",
- "Follow the graphical installation progress. Setup installs a private Node.js runtime, verifies its official checksum and installs processor dependencies. Windows may require approval for the unsigned installer; use only the file from the project's official Tools page.",
+ "Open <b>morning-aging-report-generator.vercel.app</b> and select <b>Tools</b>. Download <b>PST-Pulse-Setup-Offline.exe</b>, then open it. Requires Windows 64-bit. Internet is needed to download the installer and access the website or Gmail, not for installation.",
+ "Follow the graphical installation progress. Setup unpacks the bundled Node.js runtime and processor dependencies, then verifies that they load. No npm downloads or manual CMD commands are needed. Windows may require approval for the unsigned installer; use only the file from the project's official Tools page.",
  "If updating, finish all CSV processing, downloads and email sends first. Setup preserves your existing local reports, processor key and Gmail credentials. If asked to stop the older running version, confirm only after its work is finished."
 ])
 section("02  Open the dashboard",[

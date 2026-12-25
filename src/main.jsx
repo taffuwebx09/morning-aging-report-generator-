@@ -52,14 +52,14 @@ function readReportDesigns() {
 
 function ToolsPage({processorVersion,connected}){
   const items=[
-    {icon:Monitor,title:"PST Pulse — Install / Update",desc:"Install or update the local processor, portable runtime and silent desktop launcher. Existing local reports and Gmail credentials are preserved.",meta:"EXE · Windows 64-bit",href:"/downloads/PST-Pulse-Setup.exe"},
+    {icon:Monitor,title:"PST Pulse — Install / Update",desc:"One offline installer for new installations and updates. Includes the runtime, local processor and silent desktop launcher; preserves existing reports and Gmail credentials.",meta:"EXE · Windows 64-bit · Offline setup",href:"/downloads/PST-Pulse-Setup-Offline.exe"},
     {icon:FileSpreadsheet,title:"Sample Projection CSV",desc:"Example projection with the required report column headers and fictional test rows.",meta:"CSV",href:"/downloads/sample-projection.csv"},
     {icon:BookOpen,title:"Installation Guide",desc:"Setup, connecting to the local processor, Gmail authorization and troubleshooting.",meta:"PDF",href:"/downloads/PST-Pulse-Installation-Guide.pdf"}
   ];
   return <><div className="page-heading"><div><h1>Download Tools</h1><p>Install and manage PST Pulse on your Windows PC.</p></div></div>
     <div className="tools-version"><div><small>Available version</small><b>v{VERSION}</b></div><div><small>Local processor</small><b>{connected?processorVersion?"v"+processorVersion:"Connected":"Not connected"}</b></div>{connected&&processorVersion&&processorVersion!==VERSION&&<span className="update-badge">Update available</span>}</div>
     <section className="tools-list">{items.map(item=><article className="tool-card" key={item.title}><div className="tool-icon"><item.icon size={25}/></div><div className="tool-content"><h2>{item.title}</h2><p>{item.desc}</p><small>{item.meta}</small></div><a className="primary-btn" href={item.href} download><Download size={16}/>Download</a></article>)}</section>
-    <div className="tools-help"><ShieldCheck size={18}/><span>First setup requires internet. Windows may ask you to approve the unsigned installer. No manual CMD commands needed. For first-time Gmail access, select your approved OAuth JSON locally.</span></div></>;
+    <div className="tools-help"><ShieldCheck size={18}/><span>No internet is needed while installing. Internet is required to download setup, open the website and use Gmail. Windows may ask you to approve the unsigned installer. No manual CMD commands needed. For first-time Gmail access, select your approved OAuth JSON locally.</span></div></>;
 }
 function App() {
   const picker = useRef(null);
