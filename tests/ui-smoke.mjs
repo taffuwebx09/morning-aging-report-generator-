@@ -5,7 +5,7 @@ const base=process.env.PST_TEST_URL||"http://127.0.0.1:4178";
  const browser=await chromium.launch({headless:true,...(process.env.PST_CHROMIUM_PATH?{executablePath:process.env.PST_CHROMIUM_PATH,args:["--no-sandbox"]}:{})});
  const page=await browser.newPage({viewport:{width:1440,height:950}});
  const errors=[];page.on("pageerror",e=>errors.push(e.message));
- await page.goto("http://127.0.0.1:4180");await page.locator(".brand-logo").waitFor();
+ await page.goto(base+"/");await page.locator(".brand-logo").waitFor();
  await page.getByRole("button",{name:"Settings",exact:true}).first().click();
  const to=page.getByRole("textbox",{name:"To (Recipients) bulk email addresses"});
  await to.fill("ansari.n@example.com\nnancy@example.com; third@example.com");
@@ -16,7 +16,7 @@ const base=process.env.PST_TEST_URL||"http://127.0.0.1:4178";
  assert.equal(await page.locator(".recipient-chip.invalid").count(),1);
  await page.getByRole("button",{name:"Remove bad"}).click();
  await page.getByRole("textbox",{name:"CC bulk email addresses"}).fill("ansari.n@example.com");
- await page.getByRole("button",{name:"Save Settings"}).click(); // blur flushes pending draft
+ await page.getByRole("button",{name:"Save Settings"}).click(); // Save incorporates pending draft
  const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem("aging-report-mail-settings")).morning);
  assert.deepEqual(stored.to,["ansari.n@example.com","nancy@example.com","third@example.com"]);
  assert.deepEqual(stored.cc,["cc@example.com"]);
