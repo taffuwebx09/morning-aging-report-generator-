@@ -1,0 +1,115 @@
+name: Build and test PST Pulse offline installer
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop-installer/**'
+      - 'scripts/build-windows.sh'
+      - 'local-processor/**'
+      - '.github/workflows/offline-installer.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.12'
+      - run: bash scripts/build-windows.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pst-pulse-offline
+          path: public/downloads/PST-Pulse-Setup-Offline.exe*
+          compression-level: 0
+          if-no-files-found: error
+  windows-test:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pst-pulse-offline
+          path: release
+      - name: Verify actual offline installation and upgrade
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe=(Resolve-Path release/PST-Pulse-Setup-Offline.exe).Path
+          $bytes=[IO.File]::ReadAllBytes($exe)
+          $pe=[BitConverter]::ToInt32($bytes,0x3c)
+          if([BitConverter]::ToUInt16($bytes,$pe+24+68) -ne 2){throw 'Not a GUI executable'}
+          $tokens=$null; $errors=$null
+          [Management.Automation.Language.Parser]::ParseFile((Resolve-Path desktop-installer/Setup.ps1).Path,[ref]$tokens,[ref]$errors)|Out-Null
+          if($errors.Count){throw ($errors|Out-String)}
+          $expected=((Get-Content -Raw release/PST-Pulse-Setup-Offline.exe.sha256).Trim() -split '\s+')[0]
+          if((Get-FileHash $exe -Algorithm SHA256).Hash -ne $expected){throw 'Checksum mismatch'}
+          $env:LOCALAPPDATA=Join-Path $env:RUNNER_TEMP 'pst-offline-appdata'
+          $env:USERPROFILE=Join-Path $env:RUNNER_TEMP 'pst-offline-home'
+          $env:NPM_CONFIG_OFFLINE='true'
+          $env:NPM_CONFIG_REGISTRY='http://127.0.0.1:1'
+          $env:PATH="$env:SystemRoot\System32;$env:SystemRoot"
+          $base=Join-Path $env:LOCALAPPDATA 'MorningAging'
+          $config=Join-Path $env:USERPROFILE '.morning-aging-report-processor'
+          New-Item -ItemType Directory -Force -Path $env:LOCALAPPDATA,$env:USERPROFILE|Out-Null
+          function Run-Exe([string]$file,[string]$arguments,[int]$timeout){
+            $p=Start-Process -FilePath $file -ArgumentList $arguments -PassThru
+            if(-not $p.WaitForExit($timeout)){Stop-Process -Id $p.Id -Force;throw "Timed out: $arguments"}
+            $p.Refresh()
+            if($p.ExitCode -ne 0){if(Test-Path "$base/logs/setup.log"){Get-Content "$base/logs/setup.log"|Out-Host};throw "Exit $($p.ExitCode): $arguments"}
+          }
+          Run-Exe $exe '--self-test' 30000
+          Run-Exe $exe '--install-unattended' 180000
+          $installed=Join-Path $base 'PST Pulse.exe'
+          foreach($file in @($installed,"$base/runtime/node.exe","$base/processor/node_modules/exceljs/package.json","$base/unattended-desktop/PST Pulse.lnk")){
+            if(-not (Test-Path $file)){throw "Missing installation file: $file"}
+          }
+          Run-Exe $installed '--launch --no-browser' 35000
+          $health=Invoke-RestMethod 'http://127.0.0.1:47831/api/health'
+          if($health.product -ne 'pst-pulse'){throw 'Wrong processor'}
+          Run-Exe $installed '--launch --no-browser' 35000
+          $processes=@(Get-CimInstance Win32_Process|Where-Object{$_.ExecutablePath -eq (Join-Path $base 'runtime/node.exe')})
+          if($processes.Count -ne 1){throw 'Duplicate processor'}
+          $key=(Get-Content -Raw "$config/token").Trim()
+          $headers=@{'X-Processor-Token'=$key}
+          $job=Invoke-RestMethod 'http://127.0.0.1:47831/api/jobs' -Method Post -Headers $headers -Form @{file=(Get-Item public/downloads/sample-projection.csv)}
+          for($i=0;$i -lt 90;$i++){
+            $result=Invoke-RestMethod "http://127.0.0.1:47831/api/jobs/$($job.jobId)" -Headers $headers
+            if($result.status -in @('completed','error')){break}
+            Start-Sleep -Seconds 1
+          }
+          if($result.status -ne 'completed' -or $result.rowsProcessed -ne 6){throw "Report failed: $($result|ConvertTo-Json -Depth 6)"}
+          $marker='{"installed":{"client_id":"test-only","client_secret":"not-a-real-secret"}}'
+          Set-Content -LiteralPath "$config/oauth-client.json" -Value $marker
+          Run-Exe $exe '--install-unattended' 180000
+          if((Get-Content -Raw "$config/token").Trim() -ne $key){throw 'Token changed during upgrade'}
+          if((Get-Content -Raw "$config/oauth-client.json").Trim() -ne $marker){throw 'OAuth settings changed during upgrade'}
+          Run-Exe $installed '--launch --no-browser' 35000
+          $saved=Invoke-RestMethod 'http://127.0.0.1:47831/api/state' -Headers $headers
+          if($saved.id -ne $job.jobId -or $saved.status -ne 'completed'){throw 'Saved report not retained'}
+          Invoke-RestMethod 'http://127.0.0.1:47831/api/maintenance/shutdown' -Method Post -Headers $headers|Out-Null
+          Write-Host 'Offline fresh install, silent launcher, report generation and data-preserving upgrade passed.'
+  publish:
+    needs: windows-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: pst-pulse-offline
+          path: release
+      - name: Publish tested installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          sha256sum -c PST-Pulse-Setup-Offline.exe.sha256
+          gh release create pst-pulse-offline-2.7.0.1 PST-Pulse-Setup-Offline.exe PST-Pulse-Setup-Offline.exe.sha256 --target "$GITHUB_SHA" --title "PST Pulse offline installer 2.7.0.1" --notes "Includes verified Node.js and locked processor dependencies. No npm registry requests on Windows; fresh installation and update pass the Windows CI smoke test."

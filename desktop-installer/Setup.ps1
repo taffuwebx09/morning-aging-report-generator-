@@ -1,9 +1,12 @@
-# Invoked by PST-Pulse-Setup.exe in a hidden PowerShell host.
+# Invoked by PST Pulse's self-contained offline GUI installer.
+param([switch]$Unattended)
 $ErrorActionPreference = 'Stop'
-[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-[System.Windows.Forms.Application]::EnableVisualStyles()
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+if(-not $Unattended){
+ Add-Type -AssemblyName System.Windows.Forms
+ Add-Type -AssemblyName System.Drawing
+ [System.Windows.Forms.Application]::EnableVisualStyles()
+}
 $baseDir = Join-Path $env:LOCALAPPDATA 'MorningAging'
 $runtimeDir = Join-Path $baseDir 'runtime'
 $processorDir = Join-Path $baseDir 'processor'
@@ -11,7 +14,7 @@ $configDir = Join-Path $env:USERPROFILE '.morning-aging-report-processor'
 $logDir = Join-Path $baseDir 'logs'
 New-Item -ItemType Directory -Force -Path $baseDir,$logDir,$configDir | Out-Null
 $log = Join-Path $logDir 'setup.log'
-$source = Join-Path $PSScriptRoot '..\local-processor'
+$packages = Join-Path $PSScriptRoot '..\packages'
 $temp = Join-Path $baseDir ('setup-' + [guid]::NewGuid().ToString('N'))
 $staged = Join-Path $temp 'processor'
 $stagedRuntime = Join-Path $temp 'runtime'
@@ -19,6 +22,8 @@ $oldProcessor = Join-Path $temp 'previous-processor'
 $oldRuntime = Join-Path $temp 'previous-runtime'
 $firstInstall = -not (Test-Path (Join-Path $configDir 'token'))
 $success=$false; $installComplete=$false; $swappedProcessor=$false; $swappedRuntime=$false
+$iconPath=Join-Path $PSScriptRoot 'pst-pulse.ico'
+if(-not $Unattended){
 $form = New-Object Windows.Forms.Form
 $form.Text = 'PST Pulse Setup'
 $form.StartPosition='CenterScreen'
@@ -26,7 +31,6 @@ $form.ClientSize=New-Object Drawing.Size(490,282)
 $form.FormBorderStyle='FixedDialog'; $form.MaximizeBox=$false; $form.MinimizeBox=$false
 $form.BackColor=[Drawing.Color]::White
 $form.Font=New-Object Drawing.Font('Segoe UI',10)
-$iconPath=Join-Path $PSScriptRoot 'pst-pulse.ico'
 if(Test-Path $iconPath){$form.Icon=New-Object Drawing.Icon($iconPath)}
 $title=New-Object Windows.Forms.Label
 $title.Text='PST Pulse';$title.Font=New-Object Drawing.Font('Segoe UI',23,[Drawing.FontStyle]::Bold)
@@ -44,10 +48,10 @@ $button=New-Object Windows.Forms.Button
 $button.Text='Open PST Pulse';$button.Size=New-Object Drawing.Size(135,32);$button.Location=New-Object Drawing.Point(324,237);$button.Enabled=$false;$form.Controls.Add($button)
 $form.add_FormClosing({param($sender,$e) if(-not $script:success){$e.Cancel=$true}})
 $form.Show(); [Windows.Forms.Application]::DoEvents()
+}
 function Stage([int]$value,[string]$text){
- $bar.Value=$value; $stage.Text=$text
+ if(-not $Unattended){$bar.Value=$value; $stage.Text=$text; [Windows.Forms.Application]::DoEvents()}
  Add-Content -LiteralPath $log -Value ("{0} {1}" -f (Get-Date -Format s),$text)
- [Windows.Forms.Application]::DoEvents()
 }
 function Run-Hidden([string]$exe,[string]$arguments,[string]$cwd){
  $p=New-Object Diagnostics.ProcessStartInfo
@@ -55,10 +59,10 @@ function Run-Hidden([string]$exe,[string]$arguments,[string]$cwd){
  $p.RedirectStandardOutput=$true;$p.RedirectStandardError=$true
  $proc=[Diagnostics.Process]::Start($p)
  $o=$proc.StandardOutput.ReadToEndAsync();$e=$proc.StandardError.ReadToEndAsync()
- while(-not $proc.WaitForExit(150)){[Windows.Forms.Application]::DoEvents()}
+ while(-not $proc.WaitForExit(150)){if(-not $Unattended){[Windows.Forms.Application]::DoEvents()}}
  $out=$o.GetAwaiter().GetResult();$err=$e.GetAwaiter().GetResult()
  Add-Content -LiteralPath $log -Value ($out+" "+$err)
- if($proc.ExitCode -ne 0){throw "Dependency installation failed (exit $($proc.ExitCode)). See setup.log."}
+ if($proc.ExitCode -ne 0){throw "Offline processor verification failed (exit $($proc.ExitCode)). See setup.log."}
 }
 function Stop-InstalledProcessor {
  $health=$null
@@ -75,6 +79,7 @@ function Stop-InstalledProcessor {
  }else{
    # Previous version has no graceful-maintenance API. Obtain explicit confirmation
    # before stopping only the exact installed processor, never any other Node process.
+   if($Unattended){throw 'Close the legacy processor before unattended installation.'}
    $choice=[Windows.Forms.MessageBox]::Show('An older local processor is running. Finish all reports, downloads and email sends first. Stop the old processor and update now?','PST Pulse Update',[Windows.Forms.MessageBoxButtons]::YesNo,[Windows.Forms.MessageBoxIcon]::Question)
    if($choice -ne [Windows.Forms.DialogResult]::Yes){throw 'Update cancelled. Nothing was replaced.'}
    $exact=Join-Path $runtimeDir 'node.exe'
@@ -91,48 +96,31 @@ function Stop-InstalledProcessor {
 try{
  if(-not [Environment]::Is64BitOperatingSystem){throw 'PST Pulse requires 64-bit Windows.'}
  if(-not $env:PST_SETUP_EXE -or -not (Test-Path -LiteralPath $env:PST_SETUP_EXE)){throw 'Open the PST-Pulse-Setup.exe installer from the Tools page.'}
- if(-not (Test-Path (Join-Path $source 'server.js'))){throw 'Installation files are incomplete. Download the setup again.'}
+ $processorArchive=Join-Path $packages 'processor.zip'
+ $runtimeArchive=Join-Path $packages 'runtime.zip'
+ if(-not (Test-Path $processorArchive) -or -not (Test-Path $runtimeArchive)){throw 'Offline installation files are incomplete. Download the new setup again.'}
  New-Item -ItemType Directory -Force -Path $temp,$staged | Out-Null
  Stage 10 'Checking portable Node.js runtime...'
  $node=Join-Path $runtimeDir 'node.exe'
- $npm=Join-Path $runtimeDir 'node_modules\npm\bin\npm-cli.js'
- $runtimeValid=(Test-Path $node) -and (Test-Path $npm)
+ $runtimeValid=Test-Path -LiteralPath $node
  if($runtimeValid){
-  $version=(Get-Item -LiteralPath $node).VersionInfo.FileMajorPart
-  if($version -lt 24){$runtimeValid=$false}
+   $version=(Get-Item -LiteralPath $node).VersionInfo.FileMajorPart
+   if($version -lt 24){$runtimeValid=$false}
  }
  if(-not $runtimeValid){
-   Stage 20 'Downloading official Node.js 24 LTS runtime...'
-   $releases=Invoke-RestMethod 'https://nodejs.org/dist/index.json'
-   $release=$releases|Where-Object{$_.version -match '^v24\.' -and $_.lts -and $_.files -contains 'win-x64-zip'}|Select-Object -First 1
-   if(-not $release){throw 'Official Node.js 24 LTS release could not be found.'}
-   $archiveName="node-$($release.version)-win-x64.zip"
-   $url="https://nodejs.org/dist/$($release.version)"
-   $zip=Join-Path $temp $archiveName
-   $web=New-Object System.Net.WebClient
-   try{
-     $task=$web.DownloadFileTaskAsync([uri]"$url/$archiveName",$zip)
-     while(-not $task.IsCompleted){[Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 120}
-     $task.GetAwaiter().GetResult()
-   }finally{$web.Dispose()}
-   Stage 35 'Verifying and extracting the runtime...'
-   $checksum=(Invoke-WebRequest "$url/SHASUMS256.txt" -UseBasicParsing).Content
-   $line=($checksum -split "`n"|Where-Object{$_.Trim() -match ('\s'+[regex]::Escape($archiveName)+'$')}|Select-Object -First 1)
-   if(-not $line -or (Get-FileHash $zip -Algorithm SHA256).Hash -ne ($line.Trim() -split '\s+')[0]){throw 'Node.js checksum verification failed.'}
-   $extract=Join-Path $temp 'extract'
-   Expand-Archive -LiteralPath $zip -DestinationPath $extract
-   $folder=Get-ChildItem $extract -Directory|Select-Object -First 1
-   Move-Item -LiteralPath $folder.FullName -Destination $stagedRuntime
-   $node=Join-Path $stagedRuntime 'node.exe';$npm=Join-Path $stagedRuntime 'node_modules\npm\bin\npm-cli.js'
+   Stage 25 'Installing bundled Node.js runtime (offline)...'
+   [IO.Compression.ZipFile]::ExtractToDirectory($runtimeArchive,$stagedRuntime)
+   $node=Join-Path $stagedRuntime 'node.exe'
  }
- Stage 48 'Installing local processor dependencies...'
- $env:PATH=(Split-Path -Parent $node)+';'+$env:PATH
- Copy-Item (Join-Path $source '*') $staged -Recurse -Force
- Run-Hidden $node ('"'+$npm+'" ci --omit=dev --no-audit --no-fund') $staged
+ Stage 48 'Unpacking bundled processor dependencies (offline)...'
+ [IO.Compression.ZipFile]::ExtractToDirectory($processorArchive,$staged)
+ if(-not (Test-Path (Join-Path $staged 'node_modules'))){throw 'The bundled dependency archive is incomplete.'}
+ Stage 65 'Verifying the local processor and included packages...'
  Run-Hidden $node '--check server.js' $staged
+ Run-Hidden $node 'verify-install.mjs' $staged
  Stage 73 'Preparing private Gmail configuration...'
  $oauthTarget=Join-Path $configDir 'oauth-client.json'
- if(-not (Test-Path $oauthTarget)){
+ if(-not $Unattended -and -not (Test-Path $oauthTarget)){
   $picker=New-Object Windows.Forms.OpenFileDialog
   $picker.Title='Select approved Google Desktop OAuth JSON (optional)'
   $picker.Filter='Google OAuth JSON (*.json)|*.json';$picker.CheckFileExists=$true
@@ -160,6 +148,13 @@ try{
  Copy-Item -LiteralPath $iconPath -Destination $installedIcon -Force
  $desktop=[Environment]::GetFolderPath('Desktop')
  $programs=[Environment]::GetFolderPath('Programs')
+ if($Unattended){
+   # Keep CI/unattended install shortcuts within the specified Windows user installation.
+   $desktop=Join-Path $baseDir 'unattended-desktop'
+   $programs=Join-Path $baseDir 'unattended-start-menu'
+   New-Item -ItemType Directory -Force -Path $desktop,$programs | Out-Null
+ }
+
  $shell=New-Object -ComObject WScript.Shell
  function Shortcut([string]$folder,[string]$name,[string]$arguments){
    $link=$shell.CreateShortcut((Join-Path $folder ($name+'.lnk')))
@@ -173,19 +168,24 @@ try{
  $legacy=Join-Path $desktop 'Start Morning Aging Processor.lnk'
  if(Test-Path $legacy){Remove-Item -LiteralPath $legacy -Force -ErrorAction SilentlyContinue}
  Stage 100 'Installation complete!'
- $detail.Text='The desktop shortcut is ready. PST Pulse runs silently in the background.'
- $script:installComplete=$true;$script:success=$true;$button.Enabled=$true
- $button.Add_Click({$form.Close()})
- while($form.Visible){[Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 50}
- # Start the installed GUI launcher (not a terminal); show private key prompt on new PCs.
- $args='--launch';if($firstInstall){$args='--launch --key'}
- Start-Process -FilePath $installedExe -ArgumentList $args
+ $script:installComplete=$true;$script:success=$true
+ if(-not $Unattended){
+   $detail.Text='The desktop shortcut is ready. PST Pulse runs silently in the background.'
+   $button.Enabled=$true
+   $button.Add_Click({$form.Close()})
+   while($form.Visible){[Windows.Forms.Application]::DoEvents();Start-Sleep -Milliseconds 50}
+   # Open the app only after a successful interactive installation.
+   $args='--launch';if($firstInstall){$args='--launch --key'}
+   Start-Process -FilePath $installedExe -ArgumentList $args
+ }
+
 }catch{
  Add-Content -LiteralPath $log -Value $_.Exception.Message
  if($swappedProcessor){Remove-Item -LiteralPath $processorDir -Recurse -Force -ErrorAction SilentlyContinue;if(Test-Path $oldProcessor){Move-Item $oldProcessor $processorDir -ErrorAction SilentlyContinue}}
  if($swappedRuntime){Remove-Item -LiteralPath $runtimeDir -Recurse -Force -ErrorAction SilentlyContinue;if(Test-Path $oldRuntime){Move-Item $oldRuntime $runtimeDir -ErrorAction SilentlyContinue}}
- $script:success=$true;$form.Close()
- [Windows.Forms.MessageBox]::Show(("Setup did not complete: "+$_.Exception.Message+"`n`nLog: "+$log),'PST Pulse Setup',[Windows.Forms.MessageBoxButtons]::OK,[Windows.Forms.MessageBoxIcon]::Error)|Out-Null
+ $script:success=$true
+ if(-not $Unattended){$form.Close()
+ [Windows.Forms.MessageBox]::Show(("Setup did not complete: "+$_.Exception.Message+"`n`nLog: "+$log),'PST Pulse Setup',[Windows.Forms.MessageBoxButtons]::OK,[Windows.Forms.MessageBoxIcon]::Error)|Out-Null}
  exit 1
 }finally{
  if((Test-Path $temp) -and ($script:installComplete -or (-not (Test-Path $oldProcessor) -and -not (Test-Path $oldRuntime)))){Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue}

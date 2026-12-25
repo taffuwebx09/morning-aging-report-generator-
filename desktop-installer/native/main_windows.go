@@ -7,6 +7,7 @@ import (
 	"bytes"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -26,6 +27,8 @@ var payload []byte
 const website = "https://morning-aging-report-generator.vercel.app/"
 const api = "http://127.0.0.1:47831"
 const noWindow = 0x08000000
+
+var errSetupReported = errors.New("setup already reported the error")
 
 var user32 = syscall.NewLazyDLL("user32.dll")
 var kernel32 = syscall.NewLazyDLL("kernel32.dll")
@@ -203,7 +206,7 @@ func copyKey() error {
 	}
 	return nil
 }
-func setup() error {
+func setup(unattended bool) error {
 	dir, e := os.MkdirTemp("", "PSTPulseSetup-")
 	if e != nil {
 		return e
@@ -246,11 +249,18 @@ func setup() error {
 		return e
 	}
 	ps := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	cmd := exec.Command(ps, "-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-File", filepath.Join(dir, "desktop-installer", "Setup.ps1"))
+	args := []string{"-NoProfile", "-NonInteractive", "-STA", "-ExecutionPolicy", "Bypass", "-File", filepath.Join(dir, "desktop-installer", "Setup.ps1")}
+	if unattended {
+		args = append(args, "-Unattended")
+	}
+	cmd := exec.Command(ps, args...)
 	cmd.Env = append(os.Environ(), "PST_SETUP_EXE="+exe)
 	hidden(cmd)
 	if e = cmd.Run(); e != nil {
-		return fmt.Errorf("Setup did not complete. Check the installer message and logs in %s.", filepath.Join(baseDir(), "logs"))
+		if _, ok := e.(*exec.ExitError); ok {
+			return errSetupReported
+		}
+		return fmt.Errorf("Could not start Windows setup: %w", e)
 	}
 	return nil
 }
@@ -261,10 +271,15 @@ func main() {
 	case args == "--self-test":
 		// Noninteractive archive smoke test, used in the Windows CI runner.
 		z, e := zip.NewReader(bytes.NewReader(payload), int64(len(payload)))
-		if e != nil || len(z.File) < 5 {
+		if e != nil || len(z.File) != 4 {
 			os.Exit(2)
 		}
 		os.Exit(0)
+	case args == "--install-unattended":
+		err = setup(true)
+		if err != nil {
+			os.Exit(1)
+		}
 	case strings.Contains(args, "--launch") || strings.Contains(args, "--key"):
 		err = ensureProcessor()
 		if err == nil && !strings.Contains(args, "--no-browser") {
@@ -274,10 +289,12 @@ func main() {
 			err = copyKey()
 		}
 	default:
-		err = setup()
+		err = setup(false)
 	}
 	if err != nil {
-		message(err.Error(), 0x10)
+		if !errors.Is(err, errSetupReported) {
+			message(err.Error(), 0x10)
+		}
 		os.Exit(1)
 	}
 }
