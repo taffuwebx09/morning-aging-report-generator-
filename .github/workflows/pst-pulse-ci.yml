@@ -1,0 +1,74 @@
+name: PST Pulse checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  report-and-mail:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            local-processor/package-lock.json
+      - run: npm ci
+      - run: npm --prefix local-processor ci
+      - run: npm test
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: |
+          npm run preview -- --port 4178 &
+          for i in {1..30}; do curl -fsS http://127.0.0.1:4178/ >/dev/null && break; sleep 1; done
+          npm run test:ui
+      - run: test -f dist/downloads/PST-Pulse-Setup.exe && test -f dist/downloads/PST-Pulse-Installation-Guide.pdf
+  windows-launcher:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm --prefix local-processor ci
+      - name: Verify GUI executable, embedded archive and PowerShell syntax
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path public/downloads/PST-Pulse-Setup.exe).Path
+          $bytes = [IO.File]::ReadAllBytes($exe)
+          $pe = [BitConverter]::ToInt32($bytes,0x3c)
+          if ([BitConverter]::ToUInt16($bytes,$pe+24+68) -ne 2) { throw "Installer is not a Windows GUI subsystem executable" }
+          $p=Start-Process -FilePath $exe -ArgumentList '--self-test' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "Embedded installer archive failed the self-test" }
+          $tokens=$null; $errors=$null
+          [Management.Automation.Language.Parser]::ParseFile((Resolve-Path desktop-installer/Setup.ps1).Path,[ref]$tokens,[ref]$errors)|Out-Null
+          if ($errors.Count) { $errors|Out-String|Write-Error; throw "PowerShell parse errors" }
+      - name: Start real Windows local processor silently twice
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path public/downloads/PST-Pulse-Setup.exe).Path
+          $node = (Get-Command node.exe).Source
+          $root = Join-Path $env:RUNNER_TEMP "pst-smoke"
+          $env:LOCALAPPDATA = Join-Path $root 'appdata'
+          $env:USERPROFILE = Join-Path $root 'home'
+          $base = Join-Path $env:LOCALAPPDATA 'MorningAging'
+          $runtime=Join-Path $base 'runtime'
+          New-Item -ItemType Directory -Path $runtime,$env:USERPROFILE -Force|Out-Null
+          Copy-Item -LiteralPath $node -Destination (Join-Path $runtime 'node.exe')
+          Copy-Item -LiteralPath local-processor -Destination (Join-Path $base 'processor') -Recurse
+          $p=Start-Process -FilePath $exe -ArgumentList '--launch --no-browser' -PassThru
+          if(-not $p.WaitForExit(35000)){Stop-Process -Id $p.Id -Force;throw 'Launcher did not exit'}
+          if ($p.ExitCode -ne 0) { throw "Silent launcher failed" }
+          $health=Invoke-RestMethod 'http://127.0.0.1:47831/api/health'
+          if($health.product -ne 'pst-pulse'){throw 'Wrong processor'}
+          $p=Start-Process -FilePath $exe -ArgumentList '--launch --no-browser' -PassThru
+          if(-not $p.WaitForExit(35000)){Stop-Process -Id $p.Id -Force;throw 'Launcher did not exit'}
+          if ($p.ExitCode -ne 0){throw 'Second launch failed'}
+          $procs=@(Get-CimInstance Win32_Process | Where-Object {$_.ExecutablePath -eq (Join-Path $runtime 'node.exe')})
+          if($procs.Count -ne 1){throw "Expected 1 processor, got $($procs.Count)"}
+          $key=(Get-Content -Raw (Join-Path $env:USERPROFILE '.morning-aging-report-processor/token')).Trim()
+          Invoke-RestMethod 'http://127.0.0.1:47831/api/maintenance/shutdown' -Method Post -Headers @{'X-Processor-Token'=$key}|Out-Null

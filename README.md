@@ -1,4 +1,4 @@
-# PST Reports v2.6.0 — Three Aging Reports & Portable Windows Processor
+# PST Pulse v2.7.0 — Morning PST Report
 
 ## What this release provides
 - Vercel-hosted React/Vite dashboard with separate Morning Aging, CS Aging, and Security Aging sections.
@@ -10,27 +10,26 @@
 - A one-time Windows setup installs a portable Node.js runtime and creates a Desktop shortcut.
 
 ## One-time setup on each Windows PC
-1. Download and extract the complete project ZIP.
-2. Double-click `INSTALL_WINDOWS.bat` in the project root (or run `desktop-installer\\Setup.bat`). When prompted, select the Google Cloud **Morning Aging Report Desktop** OAuth JSON file. The installer validates it and copies it into your private Windows profile folder automatically.
-3. Allow setup to download the current Node.js 26 LTS Windows x64 ZIP from nodejs.org and verify its SHA-256 checksum.
-4. Setup installs the portable runtime under `%LOCALAPPDATA%\\MorningAging\\runtime`, processor files under `%LOCALAPPDATA%\\MorningAging\\processor`, and creates a Desktop shortcut.
-
-Internet is needed during first setup to download Node.js and npm dependencies. Node.js is not installed globally and VS Code is not required.
+1. Open the [website](https://morning-aging-report-generator.vercel.app/) and select **Tools**. Download and open **PST-Pulse-Setup.exe** (64-bit Windows).
+2. The graphical installer downloads and verifies the official Node.js 24 LTS portable runtime if necessary, installs locked npm dependencies, creates the desktop and Start menu shortcuts, and shows progress. Administrator permissions are not required for the per-user install; Windows may display an unsigned-app confirmation.
+3. Select the approved Google Cloud **Morning Aging Report Desktop** OAuth JSON when prompted on a new PC. Existing configuration is retained. You can skip and configure it by rerunning setup later.
+4. Click **Open PST Pulse**. On a new browser, use **PST Pulse - Connection Key** in the Windows Start menu to copy your private processor key and paste it into the website's Processor Offline panel. The key is saved in that browser.
+5. On an existing installation, finish processing, downloads and email sends before updating. Setup stages dependencies before replacing the installed processor and preserves the user's report data, credentials and processor key.
 
 ## Daily use
-1. Double-click **Start Morning Aging Processor** on the Desktop.
-2. Keep the CMD window open. It displays the local processor key.
-3. Open the Vercel website and connect the processor. Paste the key once; it is saved for this PC.
-4. Upload one projection CSV and click **Process CSV**.
-5. Morning Aging, CS Aging, and Security Aging reports are generated together.
-6. Open any report section to inspect its spreadsheet-style preview and download that report's separate Excel file.
-7. Click **Connect Gmail** and authorize the `@delhivery.com` account on this PC.
-8. Use each report's own To/CC settings. Each email is sent through the connected Gmail account and contains the formatted HTML table plus that report's XLSX workbook.
-9. Keep the CMD window running while using the dashboard and downloading the workbook.
+1. Double-click **PST Pulse** on the desktop. The local processor starts without a CMD and the Vercel website opens automatically. A verified existing processor is reused.
+2. Connect the processor (first browser only), then upload the projection CSV and click **Process CSV**.
+3. Morning Aging, CS Aging and Security Aging reports are generated together. Review each report and download its separate workbook.
+4. Connect your approved @delhivery.com Gmail account. Open each report's Mail Settings, paste recipients and correct any highlighted invalid entries before saving. To and CC accept bulk copied addresses; duplicate CCs already in To are removed.
+5. In the sidebar, open **Default Signature**, paste a formatted signature and save it once for all reports. Upload a logo for reliable embedded inline images.
+6. Each report's subject, body, HTML table and corresponding XLSX attachment are preserved. A global signature is appended after the table. Make sure any closing text already in the saved body does not duplicate your new signature.
+7. Use **Tools** for setup/update, a sample projection CSV and installation guide.
+
+Logs: `%LOCALAPPDATA%\MorningAging\logs\setup.log` and `processor.log`. No CMD window or VS Code is needed. The desktop installer is unsigned, so review Windows's security prompt and applicable organization policy.
 
 ## Gmail OAuth setup (one-time per Windows PC)
 - Enable Gmail API in Google Cloud and create a Desktop app OAuth client.
-- The Windows installer prompts you to select the downloaded OAuth JSON and copies it to `%USERPROFILE%\\.morning-aging-report-processor\\oauth-client.json`. Keep it private; it is not stored in GitHub.
+- On first installation, the Windows installer prompts you to select the downloaded OAuth JSON and copies it to `%USERPROFILE%\\.morning-aging-report-processor\\oauth-client.json`. Keep it private; it is not stored in GitHub.
 - Add the two approved `@delhivery.com` accounts under OAuth Audience → Test users while the consent screen is in Testing.
 - In the dashboard, click **Connect Gmail**, sign in with the Delhivery account, and approve the `gmail.send` permission.
 - OAuth tokens are stored locally at `%USERPROFILE%\\.morning-aging-report-processor\\gmail-token.json`. Each employee sends from their own authorized account.
@@ -92,4 +91,10 @@ Vercel settings:
 - Output directory: `dist`
 - Root directory: `./`
 
-The desktop installer is separate and is not required for the Vercel frontend build.
+The desktop installer is separate and is not required for the Vercel frontend build. The compiled EXE is served as a static website asset from `public/downloads`.
+
+## Tests and installer build
+- `npm ci`, `npm --prefix local-processor ci`, `npm test`, and `npm run build`.
+- `scripts/build-windows.sh` creates the self-contained Windows GUI EXE from the checked-in source (requires Go 1.24+, Python 3 and the checked-in ICO). Set `GO_BIN` if needed. Rebuild whenever processor/installer files change.
+- `scripts/generate-icon.py` regenerates the approved multi-size ICO with Pillow; `scripts/generate-guide.py` regenerates the PDF with reportlab.
+- Windows CI checks the PE executable, PowerShell syntax and embedded installer payload without sending live mail. The Linux integration tests use isolated temporary home folders and fictional CSVs.

@@ -1,4 +1,3 @@
 @echo off
-setlocal
-cd /d "%~dp0"
-call "%~dp0desktop-installer\Setup.bat"
+start "" "%~dp0public\downloads\PST-Pulse-Setup.exe"
+exit /b

@@ -1,14 +1,8 @@
-MORNING AGING LOCAL PROCESSOR v2.4.0
-
-ONE-TIME SETUP ON WINDOWS
-1. Extract the complete project ZIP.
-2. Open desktop-installer folder.
-3. Double-click Setup.bat.
-4. Wait for setup to finish. It installs local processor v2.4.0 and the portable Node.js runtime. Internet is required for setup and package download.
-5. A Desktop shortcut named "Start Morning Aging Processor" will be created.
-
-DAILY USE
-1. Double-click the Desktop shortcut.
-2. Keep the CMD window open.
-3. Open the Vercel website and paste the local key printed in CMD.
-4. Connect, upload CSV, process and download the Excel workbook.
+PST PULSE v2.7.0
+Download PST-Pulse-Setup.exe from the website Tools page and run it.
+The graphical installer automatically installs a private runtime and creates
+the PST Pulse Desktop shortcut. No command prompt or administrator setup needed.
+For existing installations, finish any active reports, downloads and mail sends first.
+The installer preserves the current Windows profile data, processor key and Gmail tokens.
+Daily: double-click PST Pulse. The local processor starts silently and the website opens.
+First connection: Start menu > PST Pulse - Connection Key, then paste the key on the website.

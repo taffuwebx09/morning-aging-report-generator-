@@ -10,6 +10,9 @@ import crypto from "node:crypto";
 import { google } from "googleapis";
 import { once } from "node:events";
 import { finished } from "node:stream/promises";
+import { validateRecipients } from "./recipients.js";
+import { buildReportMessage } from "./mail-message.js";
+import { sanitizeSignature } from "./signature.js";
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.PROCESSOR_PORT || 47831);
@@ -48,6 +51,8 @@ const jobs = new Map();
 const tickets = new Map();
 const cleanupTimers = new Map();
 let processorToken = "";
+let activeRequests = 0;
+let shuttingDown = false;
 
 const app = express();
 app.disable("x-powered-by");
@@ -65,7 +70,17 @@ function cors(req, res, next) {
   next();
 }
 app.use(cors);
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "3mb" }));
+app.use((req,res,next) => {
+  if (shuttingDown) return res.status(503).json({error:"Processor update in progress. Please reopen PST Pulse."});
+  if (req.path !== "/api/maintenance/shutdown") {
+    activeRequests++;
+    let done = false;
+    const release = () => { if (!done) { done = true; activeRequests--; } };
+    res.once("finish", release); res.once("close", release);
+  }
+  next();
+});
 
 function safeEqual(a, b) {
   if (typeof a !== "string" || typeof b !== "string") return false;
@@ -75,7 +90,7 @@ function safeEqual(a, b) {
 }
 function auth(req, res, next) {
   if (!safeEqual(req.get("X-Processor-Token") || "", processorToken)) {
-    return res.status(401).json({ error: "Local processor key incorrect hai. Terminal se key dobara copy karo." });
+    return res.status(401).json({ error: "Local processor key incorrect hai. Start menu se PST Pulse - Connection Key open karke key dobara copy karo." });
   }
   next();
 }
@@ -563,10 +578,6 @@ await fs.mkdir(UPLOADS, { recursive: true });
 await fs.mkdir(ROOT, { recursive: true });
 await fs.mkdir(CREDENTIAL_DIR, { recursive: true });
 try {
-  const mailConfig = JSON.parse(await fs.readFile(MAIL_CONFIG_FILE, "utf8"));
-  for (const [key, value] of Object.entries(mailConfig)) if (value && !process.env[key]) process.env[key] = String(value);
-} catch {}
-try {
   processorToken = (await fs.readFile(TOKEN_FILE, "utf8")).trim();
 } catch {
   processorToken = crypto.randomBytes(32).toString("hex");
@@ -581,7 +592,7 @@ const upload = multer({
   limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 }
 });
 
-app.get("/api/health", (_req, res) => res.json({ ok: true, version: "2.6.0" }));
+app.get("/api/health", (_req, res) => res.json({ ok: true, version: "2.7.0", product: "pst-pulse" }));
 
 async function readGmailClient() {
   const data = JSON.parse(await fs.readFile(GMAIL_CLIENT_FILE, "utf8"));
@@ -612,6 +623,13 @@ app.get("/oauth2callback", async (req,res) => {
 });
 app.delete("/api/gmail/disconnect", auth, async (_req,res) => { await fs.rm(GMAIL_TOKEN_FILE,{force:true}); res.json({ok:true,connected:false}); });
 app.get("/api/verify", auth, (_req, res) => res.json({ ok: true }));
+app.post("/api/maintenance/shutdown", auth, (_req,res) => {
+  if (activeRequests || [...jobs.values()].some(j => j.status === "queued" || j.status === "processing"))
+    return res.status(409).json({error:"A report, download or email is in progress. Wait until it completes, then update."});
+  shuttingDown = true;
+  res.once("finish", () => server.close(() => process.exit(0)));
+  res.json({ok:true});
+});
 
 app.delete("/api/data", auth, async (_req, res) => {
   for (const timer of cleanupTimers.values()) clearTimeout(timer);
@@ -738,10 +756,11 @@ app.post("/api/jobs/:id/send", auth, async (req, res) => {
   const reportRows = job.reportPreviews?.[reportId];
   const attachmentPath = job.reportPaths?.[reportId];
   if (!Array.isArray(reportRows) || !attachmentPath || !(await fs.stat(attachmentPath).then(() => true).catch(() => false))) return res.status(404).json({ error: "Selected report attachment nahi mili." });
-  const split = value => (Array.isArray(value) ? value : String(value || "").split(/[;,\n]/)).map(v => String(v).trim()).filter(Boolean);
-  const to = split(req.body?.to), cc = split(req.body?.cc);
-  const validEmail = value => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
-  if (!to.length || [...to, ...cc].some(v => !validEmail(v))) return res.status(400).json({ error: "Valid To aur CC email addresses enter karo. To mein kam se kam ek email required hai." });
+  const {to,cc,invalid,error,ok} = validateRecipients(req.body?.to,req.body?.cc);
+  if (!ok) return res.status(400).json({error,invalid});
+  let signature;
+  try { signature = sanitizeSignature(req.body?.signature || ""); }
+  catch(e) { return res.status(400).json({error:e.message}); }
   const now = new Date();
   const dateShort = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "2-digit", year: "numeric" }).format(now);
   const dateLong = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", day: "2-digit", month: "long", year: "numeric" }).format(now);
@@ -752,7 +771,7 @@ app.post("/api/jobs/:id/send", auth, async (req, res) => {
     .replace(/\{\{REPORT_NAME\}\}/g, reportNames[reportId])
     .replace(/\{\{CENTER\}\}/g, centerName);
   const subject = replaceTemplate(req.body?.subject || `${reportNames[reportId]} :: ${centerName} :: {{DATE}}`).trim();
-  const bodyText = replaceTemplate(req.body?.body || `Dear Team,\\n\\nPlease find the ${reportNames[reportId]} below. The Excel workbook is attached for your reference.\\n\\nRegards,\\nPST Operations`);
+  const bodyText = replaceTemplate(req.body?.body ?? `Dear Team,\n\nPlease find the ${reportNames[reportId]} below. The Excel workbook is attached for your reference.\n\nRegards,\nPST Operations`);
   const design = normalizeReportDesign(req.body?.design || job.reportDesigns?.[reportId] || {});
   const tableHtml = reportEmailTable(reportId, reportRows, job, design);
   const html = `<div style="font-family:${design.fontFamily},Arial,sans-serif;color:#222;font-size:14px;line-height:1.55;max-width:100%">
@@ -761,26 +780,12 @@ app.post("/api/jobs/:id/send", auth, async (req, res) => {
     <div style="width:100%;overflow-x:auto">${tableHtml}</div>
     <p style="margin:18px 0 0;color:#596579;font-size:12px">Excel workbook attached: ${escapeHtml(path.basename(attachmentPath))}</p>
   </div>`;
-  const text = `${bodyText}\\n\\n${reportNames[reportId]}\\nExcel workbook attached: ${path.basename(attachmentPath)}`;
+  const text = `${bodyText}\n\n${reportNames[reportId]}\nExcel workbook attached: ${path.basename(attachmentPath)}`;
   try {
     const session = await readGmailSession();
     if (!session) return res.status(503).json({ error:"Gmail connected nahi hai. Connect Gmail par click karke apna @delhivery.com account authorize karo." });
-    const boundary = "mix-" + crypto.randomBytes(12).toString("hex");
-    const alt = "alt-" + crypto.randomBytes(12).toString("hex");
-    const filename = path.basename(attachmentPath);
-    const attachment = (await fs.readFile(attachmentPath)).toString("base64").match(/.{1,76}/g)?.join("\r\n") || "";
-    const mime = [
-      `From: ${session.email}`, `To: ${to.join(", ")}`, ...(cc.length ? [`Cc: ${cc.join(", ")}`] : []),
-      `Subject: =?UTF-8?B?${Buffer.from(subject).toString("base64")}?=`, "MIME-Version: 1.0",
-      `Content-Type: multipart/mixed; boundary="${boundary}"`, "",
-      `--${boundary}`, `Content-Type: multipart/alternative; boundary="${alt}"`, "",
-      `--${alt}`, "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", Buffer.from(text).toString("base64"),
-      `--${alt}`, "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", Buffer.from(html).toString("base64"),
-      `--${alt}--`, `--${boundary}`,
-      `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet; name="${filename}"`,
-      "Content-Transfer-Encoding: base64", `Content-Disposition: attachment; filename="${filename}"`, "", attachment, `--${boundary}--`, ""
-    ].join("\r\n");
-    const raw = Buffer.from(mime).toString("base64url");
+    const {raw} = await buildReportMessage({from:session.email,to,cc,subject,text,html,signature,
+      filename:path.basename(attachmentPath),attachmentPath});
     const gmail = google.gmail({ version:"v1", auth:session.oauth });
     const info = await gmail.users.messages.send({ userId:"me", requestBody:{ raw } });
     res.json({ ok:true, messageId:info.data.id, report:reportNames[reportId], recipients:to.length+cc.length, sender:session.email });
@@ -822,11 +827,8 @@ app.use((error, _req, res, _next) => {
   return res.status(500).json({ error: error.message || "Local processor error." });
 });
 
-app.listen(PORT, HOST, () => {
-  console.log("\nPST Reports Local Processor v2.6.0 is running.");
+const server = app.listen(PORT, HOST, () => {
+  console.log("\nPST Pulse Local Processor v2.7.0 is running.");
   console.log(`Local API: http://${HOST}:${PORT}`);
-  console.log("Copy this local processor key into the Vercel website:");
-  console.log(`\n${processorToken}\n`);
-  console.log("Keep this terminal open until processing and download finish.");
-  console.log("Press Ctrl+C to stop.\n");
+  console.log("Local processor ready. Use the PST Pulse connection-key shortcut if needed.");
 });

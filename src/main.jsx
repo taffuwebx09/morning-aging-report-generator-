@@ -5,9 +5,15 @@ import {
   LoaderCircle, ShieldCheck, RefreshCw, LockKeyhole, Wifi, HardDrive,
   Zap, Brush, Repeat2, BarChart3, Headphones, LayoutDashboard, Sun,
   Users, Mail, Settings, Eye, Send, ChevronRight, Bell, Clock3, Save,
-  Menu, X, FileText, Trash2, AlertCircle
+  Menu, X, FileText, Trash2, AlertCircle, Wrench, Monitor, BookOpen
 } from "lucide-react";
 import "./style.css";
+import {MailSettingsForm,SignatureSettings} from "./mail-ui.jsx";
+import {parseRecipients,validateRecipients} from "../local-processor/recipients.js";
+import {sanitizeSignature} from "../local-processor/signature.js";
+const VERSION = "2.7.0";
+const SIGNATURE_KEY = "pst-pulse-default-signature";
+function readSignature(){try{return sanitizeSignature(localStorage.getItem(SIGNATURE_KEY)||"");}catch{return "";}}
 
 const API = "http://127.0.0.1:47831";
 const TOKEN_KEY = "morning-aging-processor-token";
@@ -44,6 +50,18 @@ function readReportDesigns() {
   catch { return { morning:{...DEFAULT_DESIGN}, cs:{...DEFAULT_DESIGN}, security:{...DEFAULT_DESIGN} }; }
 }
 
+function ToolsPage({processorVersion,connected}){
+  const items=[
+    {icon:Monitor,title:"PST Pulse – Windows Setup",desc:"Automatic installer with portable runtime, local processor and silent desktop launcher.",meta:"EXE · Windows 64-bit",href:"/downloads/PST-Pulse-Setup.exe"},
+    {icon:RefreshCw,title:"Local Processor Update",desc:"Install the latest version over your existing installation. Your local reports and Gmail credentials stay in your profile.",meta:"EXE · Windows 64-bit",href:"/downloads/PST-Pulse-Setup.exe"},
+    {icon:FileSpreadsheet,title:"Sample Projection CSV",desc:"Example projection with the required report column headers and fictional test rows.",meta:"CSV",href:"/downloads/sample-projection.csv"},
+    {icon:BookOpen,title:"Installation Guide",desc:"Setup, connecting to the local processor, Gmail authorization and troubleshooting.",meta:"PDF",href:"/downloads/PST-Pulse-Installation-Guide.pdf"}
+  ];
+  return <><div className="page-heading"><div><h1>Download Tools</h1><p>Install and manage PST Pulse on your Windows PC.</p></div></div>
+    <div className="tools-version"><div><small>Available version</small><b>v{VERSION}</b></div><div><small>Local processor</small><b>{connected?processorVersion?"v"+processorVersion:"Connected":"Not connected"}</b></div>{connected&&processorVersion&&processorVersion!==VERSION&&<span className="update-badge">Update available</span>}</div>
+    <section className="tools-list">{items.map(item=><article className="tool-card" key={item.title}><div className="tool-icon"><item.icon size={25}/></div><div className="tool-content"><h2>{item.title}</h2><p>{item.desc}</p><small>{item.meta}</small></div><a className="primary-btn" href={item.href} download><Download size={16}/>Download</a></article>)}</section>
+    <div className="tools-help"><ShieldCheck size={18}/><span>First setup requires internet. Windows may ask you to approve the unsigned installer. No manual CMD commands needed. For first-time Gmail access, select your approved OAuth JSON locally.</span></div></>;
+}
 function App() {
   const picker = useRef(null);
   const poll = useRef(null);
@@ -64,7 +82,11 @@ function App() {
   const [page, setPage] = useState("dashboard");
   const [mailSettings, setMailSettings] = useState(readMailSettings);
   const [reportDesigns, setReportDesigns] = useState(readReportDesigns);
-  const [mailDraft, setMailDraft] = useState({ report: "morning", to: "", cc: "", subject: "", body: "" });
+  const [mailDraft, setMailDraft] = useState({ report: "morning", to: [], cc: [], subject: "", body: "" });
+  const [signature,setSignature] = useState(readSignature);
+  const [processorVersion,setProcessorVersion]=useState("");
+  const [sending,setSending]=useState({});
+  const sendingRef=useRef(new Set());
   const [notice, setNotice] = useState("");
   const [mobileNav, setMobileNav] = useState(false);
 
@@ -79,6 +101,8 @@ function App() {
       try {
         const health = await localFetch(`${API}/api/health`, { cache: "no-store" });
         if (!health.ok) return;
+        const healthData = await health.json().catch(()=>({}));
+        if (!cancelled) setProcessorVersion(healthData.version || "");
         const verify = await localFetch(`${API}/api/verify`, { headers: { "X-Processor-Token": savedToken }, cache: "no-store" });
         if (!verify.ok || cancelled) return;
         setConnected(true);
@@ -125,11 +149,12 @@ function App() {
   }
   async function connect() {
     const key = token.trim();
-    if (!key) { setError("Processor terminal se local key copy karke yahan paste karo."); return; }
+    if (!key) { setError("Start menu mein PST Pulse - Connection Key open karke local key yahan paste karo."); return; }
     setConnecting(true); setError(""); setConnected(false);
     try {
       const health = await localFetch(`${API}/api/health`, { cache: "no-store" });
       if (!health.ok) throw new Error("Local processor se response nahi mila.");
+      setProcessorVersion((await health.json().catch(()=>({}))).version||"");
       const response = await localFetch(`${API}/api/verify`, { headers: { "X-Processor-Token": key }, cache: "no-store" });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(body.error || "Local processor key incorrect hai.");
@@ -138,7 +163,7 @@ function App() {
       if (saved?.id) { setJob(saved); if (saved.reportDesigns) setReportDesigns(prev => ({...prev, ...saved.reportDesigns})); setStatus("done"); setProgress(100); setStage("Saved reports restored"); }
     } catch (e) {
       const message = e?.message || "";
-      setError(message.includes("Failed to fetch") ? "Processor connect nahi hua. `npm run processor` terminal mein running rakho. Browser Local Network / Loopback permission maange toh Allow karo." : message);
+      setError(message.includes("Failed to fetch") ? "Processor connect nahi hua. PST Pulse desktop shortcut open karo. Browser Local Network / Loopback permission maange toh Allow karo." : message);
     } finally { setConnecting(false); }
   }
   function chooseFile(next) {
@@ -180,7 +205,7 @@ function App() {
       if (!response.ok || !body.url) throw new Error(body.error || "Download link could not be created.");
       const anchor = document.createElement("a"); anchor.href = body.url; anchor.download = body.filename || job.filename || "Aging_Report.xlsx";
       document.body.appendChild(anchor); anchor.click(); anchor.remove();
-      setStage("Download started. Local processor terminal open rakho jab tak file complete download na ho.");
+      setStage("Download started. PST Pulse local processor background mein running rahega.");
     } catch (e) { setError(e.message || "Download start nahi ho saka."); }
   }
   async function clearAllData() {
@@ -199,29 +224,43 @@ function App() {
   function disconnect() { setConnected(false); localStorage.removeItem(TOKEN_KEY); setToken(""); }
   function openMailSettings(id) {
     const saved = mailSettings[id] || DEFAULT_MAIL[id];
-    setMailDraft({ report: id, to: saved.to.join(", "), cc: saved.cc.join(", "), subject: saved.subject, body: saved.body });
+    setError("");
+    setMailDraft({ report: id, to: parseRecipients(saved.to).map(x=>x.value), cc: parseRecipients(saved.cc).map(x=>x.value), subject: saved.subject, body: saved.body });
     setPage(`${id}-settings`);
   }
-  function saveMailSettings() {
-    const split = value => value.split(/[;,\\n]/).map(v => v.trim()).filter(Boolean);
-    setMailSettings(prev => ({ ...prev, [mailDraft.report]: { to: split(mailDraft.to), cc: split(mailDraft.cc), subject: mailDraft.subject, body: mailDraft.body } }));
-    setNotice("Mail settings saved on this browser."); setTimeout(() => setNotice(""), 3500);
+  function saveMailSettings(to,cc) {
+    const checked = validateRecipients(to,cc);
+    if(!checked.ok){setError("");return false;}
+    setError("");
+    setMailSettings(prev => ({ ...prev, [mailDraft.report]: {to:checked.to,cc:checked.cc,subject:mailDraft.subject,body:mailDraft.body} }));
+    setMailDraft(d=>({...d,to:checked.to,cc:checked.cc}));
+    setNotice("Mail settings saved on this browser."+ (checked.duplicates.length?" Duplicate CC recipients removed.":"")); setTimeout(() => setNotice(""), 3500);
+    return true;
+  }
+  function saveSignature(html) {
+    localStorage.setItem(SIGNATURE_KEY,html);
+    setSignature(html);
   }
   async function sendReportMail(reportId) {
     if (!gmail.connected) { setError("Mail bhejne se pehle Connect Gmail karke apna @delhivery.com account authorize karo."); return; }
     if (!connected || !job?.id) { setError("Mail send karne se pehle local processor connect karke reports generate karo."); return; }
     const settings = mailSettings[reportId] || DEFAULT_MAIL[reportId];
-    if (!settings.to?.length) { setError("Is report ke Mail Settings mein To email IDs save karo."); openMailSettings(reportId); return; }
+    if (sendingRef.current.has(reportId)) return;
+    const checked=validateRecipients(settings.to,settings.cc);
+    if (!checked.ok) {openMailSettings(reportId);setError(checked.error);return;}
+    if (processorVersion !== VERSION) {setError("Install the latest PST Pulse processor from Tools before sending email.");return;}
+    sendingRef.current.add(reportId);setSending(v=>({...v,[reportId]:true}));
     setError(""); setNotice("Sending email with embedded report table and matching Excel workbook attachment…");
     try {
       const response = await localFetch(`${API}/api/jobs/${encodeURIComponent(job.id)}/send`, {
         method: "POST", headers: { "X-Processor-Token": token, "Content-Type": "application/json" },
-        body: JSON.stringify({ reportId, to: settings.to, cc: settings.cc, subject: settings.subject, body: settings.body, design: reportDesigns[reportId] || DEFAULT_DESIGN })
+        body: JSON.stringify({ reportId, to: checked.to, cc: checked.cc, subject: settings.subject, body: settings.body, signature, design: reportDesigns[reportId] || DEFAULT_DESIGN })
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "Email send failed.");
       setNotice(`${data.report} sent successfully to ${data.recipients} recipients.`);
     } catch (e) { setNotice(""); setError(e.message || "Email send nahi hua."); }
+    finally{sendingRef.current.delete(reportId);setSending(v=>({...v,[reportId]:false}));}
   }
   function showSendNotice(report) {
     setNotice(`${report} email sending integration abhi connect nahi hai. Settings save ho sakti hain; actual sending ke liye mail service integration required hai.`);
@@ -235,7 +274,7 @@ function App() {
   function Header() {
     return <header className="topbar">
       <button className="mobile-menu" onClick={() => setMobileNav(v => !v)} aria-label="Toggle menu">{mobileNav ? <X /> : <Menu />}</button>
-      <div className="brand"><div className="brand-icon"><BarChart3 size={23} /></div><div><b>PST Reports</b><span>Aging & Mail Automation</span></div></div>
+      <div className="brand"><img className="brand-logo" src="/pst-pulse.svg" alt="" /><div><b>PST Pulse</b><span>Aging & Mail Automation</span></div></div>
       <nav className="top-nav"><button className={page === "dashboard" ? "active" : ""} onClick={() => setPage("dashboard")}>Dashboard</button><button className={page === "reports" ? "active" : ""} onClick={() => setPage("reports")}>Reports</button></nav>
       {connected && <div className="processor-connect-wrap">{gmail.connected ? <button className="pill processor-status online" title={gmail.email} onClick={disconnectGmail}><i />Gmail: {gmail.email} · Disconnect</button> : <button className="pill processor-status offline" onClick={connectGmail} disabled={gmailBusy}><i />{gmailBusy ? "Connecting Gmail…" : "Connect Gmail"}</button>}</div>}
       <div className="processor-connect-wrap">
@@ -249,9 +288,9 @@ function App() {
             <button className="processor-disconnect" onClick={() => { disconnect(); setShowProcessorConnect(false); }}>Disconnect this PC</button>
           </> : <>
             <label className="processor-key-label" htmlFor="processor-local-key">Processor key</label>
-            <input id="processor-local-key" className="processor-key-input" type="password" autoComplete="off" value={token} onChange={e => setToken(e.target.value)} placeholder="Paste key from processor window" onKeyDown={e => { if (e.key === "Enter") connect(); }} />
+            <input id="processor-local-key" className="processor-key-input" type="password" autoComplete="off" value={token} onChange={e => setToken(e.target.value)} placeholder="Paste your local processor key" onKeyDown={e => { if (e.key === "Enter") connect(); }} />
             <button className="processor-connect-button" onClick={connect} disabled={connecting || !token.trim()}>{connecting ? <><LoaderCircle size={15} className="spin" />Connecting…</> : <><Wifi size={15} />Connect Processor</>}</button>
-            <small className="processor-connect-help">Keep “Start Morning Aging Processor” running on your Windows PC. The key is saved securely in this browser.</small>
+            <small className="processor-connect-help">Open PST Pulse from your desktop. To copy the key, use Start menu → PST Pulse - Connection Key. The key stays in this browser.</small>
           </>}
         </div>}
       </div>
@@ -264,7 +303,10 @@ function App() {
       <button className={page === "dashboard" ? "selected" : ""} onClick={() => { setPage("dashboard"); setMobileNav(false); }}><LayoutDashboard />Dashboard</button>
       <div className="side-label">REPORT SECTIONS</div>
       {REPORTS.map(r => { const Icon = r.icon; return <button key={r.id} className={page === r.id || page === `${r.id}-settings` ? "selected" : ""} onClick={() => { setPage(r.id); setMobileNav(false); }}><Icon className={r.color} />{r.short}<ChevronRight className="side-arrow" /></button>; })}
-      <div className="sidebar-bottom"><div className="side-help"><Headphones size={17} /><span>Need help?<small>Processor setup guide</small></span></div><span className="version">v2.5.0</span></div>
+      <div className="side-label">WORKSPACE</div>
+      <button className={page==="signature"?"selected":""} onClick={()=>{setPage("signature");setMobileNav(false);}}><Mail/>Default Signature</button>
+      <button className={page==="tools"?"selected":""} onClick={()=>{setPage("tools");setMobileNav(false);}}><Wrench/>Tools<ChevronRight className="side-arrow"/></button>
+      <div className="sidebar-bottom"><div className="side-help"><Headphones size={17} /><span>Need help?<small>Processor setup guide</small></span></div><span className="version">v{VERSION}</span></div>
     </aside>;
   }
   function UploadPanel() {
@@ -296,8 +338,8 @@ function App() {
       <div className="report-head"><div className={`report-icon ${report.color}`}><Icon size={25} /></div><div className="report-heading"><h3>{report.title}</h3><p>{report.description}</p></div><span className={`status-tag ${generated ? "ready" : "waiting"}`}><i />{generated ? "Ready" : "Awaiting processor"}</span></div>
       <div className="report-stats"><div><small>Total Shipments</small><strong>{count != null ? Number(count).toLocaleString("en-IN") : "—"}</strong></div><div className="progress-ring"><b>{generated ? "100%" : "—"}</b><small>{generated ? "Processed" : "Pending"}</small></div></div>
       <div className="excel-row"><div><FileSpreadsheet size={21} /><span><b>{report.file}</b><small>{generated ? prettySize(job?.outputSize || 0) : "Excel output pending"}</small></span></div><div className="row-actions"><button title="Preview" onClick={() => setPage(report.id)}><Eye size={17} /></button><button title="Download" onClick={() => generated ? downloadWorkbook(report.id) : setError("Report abhi ready nahi hai.")}><Download size={17} /></button></div></div>
-      <div className="recipient-block"><b><Mail size={15} /> Mail Recipients</b><div className="recipient-line"><label>To</label><span>{settings.to.length ? settings.to.join(", ") : "No recipients saved"}</span></div><div className="recipient-line"><label>CC</label><span>{settings.cc.length ? settings.cc.join(", ") : "No CC saved"}</span></div></div>
-      <div className="card-actions"><button className="send-btn" onClick={() => sendReportMail(report.id)}><Send size={16} />Send {report.short} Mail</button><button className="settings-btn" onClick={() => openMailSettings(report.id)}><Settings size={16} />Settings</button></div>
+      <div className="recipient-block"><b><Mail size={15} /> Mail Recipients</b><div className="recipient-line"><label>To</label><span>{settings.to.length ? settings.to.join(" · ") : "No recipients saved"}</span></div><div className="recipient-line"><label>CC</label><span>{settings.cc.length ? settings.cc.join(" · ") : "No CC saved"}</span></div></div>
+      <div className="card-actions"><button className="send-btn" disabled={sending[report.id]} onClick={() => sendReportMail(report.id)}><Send size={16} />{sending[report.id]?"Sending…":"Send "+report.short+" Mail"}</button><button className="settings-btn" onClick={() => openMailSettings(report.id)}><Settings size={16} />Settings</button></div>
     </article>;
   }
   function Dashboard() {
@@ -313,7 +355,7 @@ function App() {
     const generated = Boolean(job?.reportPreviews?.[report.id]);
     return <><div className="page-heading report-page-heading"><div><span className="welcome">REPORT SECTION</span><h1><Icon className={report.color} />{report.title}</h1><p>{report.description}. This section is independent from the other two reports.</p></div><button className="outline-btn" onClick={() => setPage("dashboard")}><LayoutDashboard size={15} />Dashboard</button></div>
       <div className="detail-grid"><article className="detail-card"><div className="detail-title"><FileSpreadsheet /><div><h2>Excel Report</h2><p>{report.file}</p></div><span className={`status-tag ${generated ? "ready" : "waiting"}`}>{generated ? "Ready" : "Awaiting processor"}</span></div><div className="detail-placeholder">{generated ? <><CheckCircle2 size={28} /><b>Report generated</b><span>Sheet1 contains complete report detail data; Report Summary contains the formatted aging / client-wise totals.</span><button className="primary-btn" onClick={() => downloadWorkbook(report.id)}><Download size={16} />Download Excel</button></> : <><Clock3 size={28} /><b>Report output not available yet</b><span>Each report downloads as its own Excel file. Sheet1 contains the complete matching data rows, and Report Summary contains the formatted report totals.</span></>}</div></article>
-      <article className="detail-card"><div className="detail-title"><Mail /><div><h2>Mail Recipients</h2><p>Saved separately for this report</p></div><button className="settings-btn" onClick={() => openMailSettings(report.id)}><Settings size={15} />Edit</button></div><div className="recipient-detail"><label>TO</label><p>{settings.to.length ? settings.to.join(", ") : "No recipient email IDs saved."}</p><label>CC</label><p>{settings.cc.length ? settings.cc.join(", ") : "No CC email IDs saved."}</p></div><button className="send-btn full" onClick={() => sendReportMail(report.id)}><Send size={16} />Send {report.short} Mail</button></article></div>
+      <article className="detail-card"><div className="detail-title"><Mail /><div><h2>Mail Recipients</h2><p>Saved separately for this report</p></div><button className="settings-btn" onClick={() => openMailSettings(report.id)}><Settings size={15} />Edit</button></div><div className="recipient-detail"><label>TO</label><p>{settings.to.length ? settings.to.join(" · ") : "No recipient email IDs saved."}</p><label>CC</label><p>{settings.cc.length ? settings.cc.join(" · ") : "No CC email IDs saved."}</p></div><button className="send-btn full" disabled={sending[report.id]} onClick={() => sendReportMail(report.id)}><Send size={16} />{sending[report.id]?"Sending…":"Send "+report.short+" Mail"}</button></article></div>
       {generated && <ReportPreview report={report} />}
     </>;
   }
@@ -366,25 +408,23 @@ function App() {
   function SettingsPage({ report }) {
     const Icon = report.icon;
     return <><div className="page-heading"><div><span className="welcome">MAIL SETTINGS</span><h1><Icon className={report.color} />{report.title}</h1><p>Recipients and email template are saved independently for this report.</p></div></div>
-      <section className="settings-panel"><div className="settings-form">
-        <label>To (Recipients)</label><textarea rows="2" value={mailDraft.to} onChange={e => setMailDraft(v => ({ ...v, to: e.target.value }))} placeholder="Enter email IDs separated by commas" />
-        <label>CC</label><textarea rows="2" value={mailDraft.cc} onChange={e => setMailDraft(v => ({ ...v, cc: e.target.value }))} placeholder="Enter CC email IDs separated by commas" />
-        <label>Email Subject</label><input value={mailDraft.subject} onChange={e => setMailDraft(v => ({ ...v, subject: e.target.value }))} />
-        <label>Email Body</label><textarea rows="7" value={mailDraft.body} onChange={e => setMailDraft(v => ({ ...v, body: e.target.value }))} />
-        <p className="template-hint">Use <code>{"{{DATE}}"}</code>, <code>{"{{DATE_LONG}}"}</code>, <code>{"{{REPORT_NAME}}"}</code> and <code>{"{{CENTER}}"}</code> in your template. The formatted spreadsheet-style HTML table is embedded in the email, and the matching Excel workbook is attached automatically.</p>
-        <div className="settings-actions"><button className="outline-btn" onClick={() => setPage(report.id)}>Cancel</button><button className="primary-btn" onClick={saveMailSettings}><Save size={16} />Save Settings</button></div>
-      </div></section>
+      {error&&<div className="error settings-error"><AlertCircle size={17}/>{error}</div>}
+      <MailSettingsForm key={report.id} report={report} draft={mailDraft} setDraft={setMailDraft} onSave={saveMailSettings} onCancel={()=>{setError("");setPage(report.id);}}/>
+      <div className="signature-link"><Mail size={16}/> Global signature: {signature?"Included":"Not configured"}<button className="outline-btn" onClick={()=>setPage("signature")}>Manage signature</button></div>
       {job?.reportPreviews?.[report.id] && <ReportPreview report={report} />}
     </>;
   }
 
-  return <div className="app-shell"><Header /><div className="app-body"><Sidebar /><main className="main-content">
+  return <div className="app-shell">{Header()}<div className="app-body">{Sidebar()}<main className="main-content">
     {page === "dashboard" && <Dashboard />}
     {page === "reports" && <><div className="page-heading"><div><span className="welcome">ALL REPORTS</span><h1>Report Sections</h1><p>Select a report to view its workbook status and email settings.</p></div></div><div className="report-grid">{REPORTS.map(report => <ReportCard key={report.id} report={report} />)}</div></>}
     {currentReport && !isSettings && <ReportPage report={currentReport} />}
-    {isSettings && currentSettingsReport && <SettingsPage report={currentSettingsReport} />}
+    {isSettings && currentSettingsReport && SettingsPage({report:currentSettingsReport})}
+    {page==="signature"&&<><div className="page-heading"><div><h1>Default Email Signature</h1><p>One signature for Morning, CS and Security Aging emails.</p></div></div><SignatureSettings signature={signature} onSave={saveSignature}/></>}
+    {page==="tools"&&<ToolsPage processorVersion={processorVersion} connected={connected}/>}
+    {error&&page!=="dashboard"&&!isSettings&&<div className="error settings-error"><AlertCircle size={17}/>{error}</div>}
     {notice && <div className="toast"><CheckCircle2 size={17} />{notice}<button onClick={() => setNotice("")}>×</button></div>}
-    <footer><span>PST Reports · Aging & Mail Automation</span><span>Local processing · v2.4.0</span></footer>
+    <footer><span>PST Pulse · Aging & Mail Automation</span><span>Local processing · v{VERSION}</span></footer>
   </main></div></div>;
 }
 createRoot(document.getElementById("root")).render(<App />);
