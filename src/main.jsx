@@ -5,7 +5,7 @@ import {
   LoaderCircle, ShieldCheck, RefreshCw, LockKeyhole, Wifi, HardDrive,
   Zap, Brush, Repeat2, BarChart3, Headphones, LayoutDashboard, Sun,
   Users, Mail, Settings, Eye, Send, ChevronRight, Bell, Clock3, Save,
-  Menu, X, FileText, Trash2, AlertCircle, Wrench, Monitor, BookOpen
+  Menu, X, FileText, Trash2, AlertCircle, Wrench, Monitor, BookOpen, Copy
 } from "lucide-react";
 import "./style.css";
 import {MailSettingsForm,SignatureSettings} from "./mail-ui.jsx";
@@ -60,6 +60,36 @@ function ToolsPage({processorVersion,connected}){
     <div className="tools-version"><div><small>Available version</small><b>v{VERSION}</b></div><div><small>Local processor</small><b>{connected?processorVersion?"v"+processorVersion:"Connected":"Not connected"}</b></div>{connected&&processorVersion&&processorVersion!==VERSION&&<span className="update-badge">Update available</span>}</div>
     <section className="tools-list">{items.map(item=><article className="tool-card" key={item.title}><div className="tool-icon"><item.icon size={25}/></div><div className="tool-content"><h2>{item.title}</h2><p>{item.desc}</p><small>{item.meta}</small></div><a className="primary-btn" href={item.href} download><Download size={16}/>Download</a></article>)}</section>
     <div className="tools-help"><ShieldCheck size={18}/><span>No internet is needed while installing. Internet is required to download setup, open the website and use Gmail. Windows may ask you to approve the unsigned installer. No manual CMD commands needed. For first-time Gmail access, select your approved OAuth JSON locally.</span></div></>;
+}
+function CopyClientNames({rows}) {
+  const [message,setMessage]=useState("");
+  const names=rows.filter(row=>!row.isGrand&&!row.isSubtotal&&typeof row.client==="string"&&row.client.trim()).map(row=>row.client);
+  async function copyNames() {
+    if (!names.length) return;
+    const text=names.join("\n");
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error("Clipboard unavailable");
+      await navigator.clipboard.writeText(text);
+      setMessage(`${names.length.toLocaleString("en-IN")} client names copied.`);
+    } catch {
+      // The hosted app uses HTTPS; retain a fallback for browsers without clipboard access.
+      const field=document.createElement("textarea");
+      field.value=text;
+      field.style.cssText="position:fixed;left:0;top:0;opacity:0;pointer-events:none";
+      field.setAttribute("readonly","");
+      const focused=document.activeElement;
+      let copied=false;
+      try {
+        document.body.appendChild(field);field.select();
+        copied=document.execCommand("copy");
+      } catch {} finally {field.remove();focused?.focus();}
+      setMessage(copied?`${names.length.toLocaleString("en-IN")} client names copied.`:"Unable to copy. Allow clipboard access and try again.");
+    }
+  }
+  return <div className="client-copy-toolbar">
+    <span className="client-copy-status" role="status">{message}</span>
+    <button type="button" className="outline-btn" disabled={!names.length} onClick={copyNames}><Copy size={16}/>Copy All Client Names</button>
+  </div>;
 }
 function App() {
   const picker = useRef(null);
@@ -229,7 +259,8 @@ function App() {
   }
   function saveMailSettings(to,cc) {
     const checked = validateRecipients(to,cc);
-    if(!checked.ok){setError("");return false;}
+    // An empty recipient list can be deliberately saved; sending still requires To.
+    if(checked.invalid.length){setError("");return false;}
     setError("");
     setMailSettings(prev => ({ ...prev, [mailDraft.report]: {to:checked.to,cc:checked.cc,subject:mailDraft.subject,body:mailDraft.body} }));
     setMailDraft(d=>({...d,to:checked.to,cc:checked.cc}));
@@ -397,6 +428,7 @@ function App() {
         </div>
         <div className="design-actions"><button className="outline-btn" onClick={()=>setReportDesigns(prev=>({...prev,[report.id]:{...DEFAULT_DESIGN}}))}>Reset preview</button><button className="primary-btn" onClick={saveDesign}><Save size={15}/>Save design</button></div>
       </div>
+      {report.id === "cs" && <CopyClientNames key={job?.id} rows={rows} />}
       <div className="table-scroll">
         {report.id === "cs" ? <table style={{fontFamily:design.fontFamily,fontSize:`${design.fontSize}px`}}><thead><tr>{["client","Count of waybill_number"].map(h=><th key={h} style={cellStyle("header")}>{h}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}><td style={{...cellStyle(),textAlign:design.alignment}}>{r.client}</td><td style={cellStyle()}>{Number(r.count || 0).toLocaleString("en-IN")}</td></tr>)}<tr className="grand-total"><td style={cellStyle("grand")}>Grand Total</td><td style={cellStyle("grand")}>{Number(job?.csGrandTotal || 0).toLocaleString("en-IN")}</td></tr></tbody></table> : <table style={{fontFamily:design.fontFamily,fontSize:`${design.fontSize}px`}}><thead><tr>{["remark","sr",...AGING,"Grand Total"].map(h=><th key={h} style={cellStyle("header")}>{h}</th>)}</tr></thead><tbody>{rows.map((r,i)=>{const kind=r.isGrand?"grand":r.isSubtotal?"subtotal":"body";return <tr key={i}><td style={cellStyle(kind)}>{r.remark}</td><td style={cellStyle(kind)}>{r.sr}</td>{AGING.map(a=><td key={a} style={cellStyle(kind)}>{r.counts?.[a] ? Number(r.counts[a]).toLocaleString("en-IN") : ""}</td>)}<td style={cellStyle(kind)}>{Number(r.total || 0).toLocaleString("en-IN") || ""}</td></tr>;})}</tbody></table>}
       </div>
